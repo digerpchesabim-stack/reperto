@@ -59,7 +59,7 @@ const Music = (() => {
   const transposeLyrics = (lyrics, steps) =>
     lyrics.replace(TOKEN, (_, c) => `[${transposeChord(c, steps)}]`);
 
-  const plainText = (lyrics) => lyrics.replace(TOKEN, (_, c) => (isChord(c) ? '' : c));
+  const plainText = (lyrics) => lyrics.replace(TOKEN, (_, c) => (isChord(c) ? '' : c.replace('|', ' ')));
 
   /* Satırı kelimelere, kelimeleri {chord, text} parçalarına ayırır.
      Satır kırılması yalnızca kelime aralarında olur, akor hecesinden kopmaz. */
@@ -94,14 +94,37 @@ const Music = (() => {
     return items;
   };
 
+  // Bölüm satırı: [Nakarat] veya [Nakarat|×2]
+  const parseSection = (line) => {
+    const m = line.trim().match(/^\[([^\[\]]*)\]$/);
+    if (!m || isChord(m[1])) return null;
+    const [label, ...rest] = m[1].split('|');
+    return { label: label.trim(), note: rest.join(' ').trim() };
+  };
+
+  const setSectionNote = (lyrics, index, note) => {
+    const lines = lyrics.replace(/\r/g, '').split('\n');
+    const section = parseSection(lines[index] || '');
+    if (!section) return lyrics;
+    const clean = note.replace(/[\[\]|\r\n]/g, ' ').trim();
+    lines[index] = clean ? `[${section.label}|${clean}]` : `[${section.label}]`;
+    return lines.join('\n');
+  };
+
   const renderLyrics = (container, lyrics, steps) => {
     const frag = document.createDocumentFragment();
-    lyrics.replace(/\r/g, '').split('\n').forEach((raw) => {
+    lyrics.replace(/\r/g, '').split('\n').forEach((raw, index) => {
       const line = Util.el('div', 'line');
-      const section = raw.trim().match(/^\[([^\[\]]*)\]$/);
-      if (section && !isChord(section[1])) {
+      const section = parseSection(raw);
+      if (section) {
         line.classList.add('section');
-        line.textContent = section[1].toLocaleUpperCase('tr');
+        const btn = Util.el('button', 'section-btn');
+        btn.type = 'button';
+        btn.dataset.line = index;
+        btn.title = 'Bölüme not ekle';
+        btn.append(Util.el('span', '', section.label.toLocaleUpperCase('tr')));
+        if (section.note) btn.append(Util.el('span', 'section-note', section.note));
+        line.append(btn);
         frag.append(line);
         return;
       }
@@ -129,7 +152,7 @@ const Music = (() => {
     container.replaceChildren(frag);
   };
 
-  return { isChord, transposeChord, transposeLyrics, plainText, renderLyrics };
+  return { isChord, transposeChord, transposeLyrics, plainText, parseSection, setSectionNote, renderLyrics };
 })();
 
 /* ================= Store (localStorage) ================= */
@@ -188,8 +211,8 @@ const Store = (() => {
       },
       {
         id: 'ornek-2', title: 'Çınar Altı', artist: 'Örnek Ege Havası', key: 'Dm', rhythm: '9/8', bpm: 112,
-        notes: 'Nakarat iki kez.', categories: ['1. Set', 'Oyun Havası'], scrollSpeed: 3,
-        lyrics: '[Giriş]\n[Dm] [C] [Bb] [A7]\n\n[Kıta]\n[Dm]Çınarın altında [C]kurduk sofrayı\n[Bb]Davulun sesiyle [A7]açtık havayı\n[Dm]Gelen otursun da [Gm]giden kalmasın\n[A7]Bu gece kimsenin [Dm]yüzü solmasın\n\n[Nakarat]\n[Gm]Haydi dön de [Dm]bir daha\n[A7]Gün doğmadan [Dm]sabaha',
+        categories: ['1. Set', 'Oyun Havası'], scrollSpeed: 3,
+        lyrics: '[Giriş]\n[Dm] [C] [Bb] [A7]\n\n[Kıta]\n[Dm]Çınarın altında [C]kurduk sofrayı\n[Bb]Davulun sesiyle [A7]açtık havayı\n[Dm]Gelen otursun da [Gm]giden kalmasın\n[A7]Bu gece kimsenin [Dm]yüzü solmasın\n\n[Nakarat|×2]\n[Gm]Haydi dön de [Dm]bir daha\n[A7]Gün doğmadan [Dm]sabaha',
       },
       {
         id: 'ornek-3', title: 'Yayla Yolu', artist: 'Örnek Karadeniz Havası', key: 'Em', rhythm: '7/8', bpm: 132, capo: 2,
@@ -717,6 +740,57 @@ const Stage = (() => {
     applySettings();
   };
 
+  /* ---- Bölüm notu ---- */
+  let sectionLine = -1;
+  let repeat = '';
+
+  const showRepeat = () => {
+    $('sectionDialog').querySelectorAll('[data-repeat]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.repeat === repeat));
+    });
+  };
+
+  const openSection = (index) => {
+    const section = Music.parseSection(Store.get(currentId).lyrics.split('\n')[index] || '');
+    if (!section) return;
+    Scroller.stop();
+    sectionLine = index;
+    const [, rep = '', text = ''] = section.note.match(/^(×\d+)?(?:\s*·\s*)?(.*)$/);
+    repeat = rep;
+    $('sectionTitle').textContent = section.label;
+    $('sectionText').value = text;
+    showRepeat();
+    $('sectionDialog').showModal();
+  };
+
+  const saveSection = (note) => {
+    const song = Store.get(currentId);
+    // Yalnızca bölüm satırı değişir; geçici transpoze korunur
+    Store.upsert({ ...song, lyrics: Music.setSectionNote(song.lyrics, sectionLine, note) });
+    $('sectionDialog').close();
+    render();
+  };
+
+  const initSection = () => {
+    const dialog = $('sectionDialog');
+    $('stLyrics').addEventListener('click', (e) => {
+      const btn = e.target.closest('.section-btn');
+      if (btn) openSection(Number(btn.dataset.line));
+    });
+    dialog.querySelectorAll('[data-repeat]').forEach((b) => {
+      b.onclick = () => {
+        repeat = repeat === b.dataset.repeat ? '' : b.dataset.repeat;
+        showRepeat();
+      };
+    });
+    dialog.querySelector('[data-close]').onclick = () => dialog.close();
+    $('btnSectionClear').onclick = () => saveSection('');
+    $('sectionForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      saveSection([repeat, $('sectionText').value.trim()].filter(Boolean).join(' · '));
+    });
+  };
+
   const onKey = (e) => {
     if (!isOpen() || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.matches('input, textarea')) return;
@@ -731,6 +805,7 @@ const Stage = (() => {
       $('btnPlay').textContent = playing ? '⏸' : '▶';
       $('btnPlay').setAttribute('aria-label', playing ? 'Kaydırmayı durdur' : 'Kaydırmayı başlat');
     });
+    initSection();
     $('btnBack').onclick = close;
     $('btnDown').onclick = () => transpose(-1);
     $('btnUp').onclick = () => transpose(1);

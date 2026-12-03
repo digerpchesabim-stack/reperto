@@ -119,6 +119,29 @@
     </form>
   </dialog>
 
+  <!-- ============ BÖLÜM NOTU ============ -->
+  <dialog id="sectionDialog">
+    <form id="sectionForm" method="dialog">
+      <header class="dlg-head">
+        <h3 id="sectionTitle"></h3>
+        <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+      </header>
+      <div class="dlg-body">
+        <div class="repeats">
+          <button type="button" class="btn" data-repeat="×2">×2</button>
+          <button type="button" class="btn" data-repeat="×3">×3</button>
+          <button type="button" class="btn" data-repeat="×4">×4</button>
+        </div>
+        <label>Not<input id="sectionText" maxlength="60" placeholder="Örn: davul yok"></label>
+      </div>
+      <footer class="dlg-foot">
+        <button type="button" id="btnSectionClear" class="btn danger">Kaldır</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn accent">Kaydet</button>
+      </footer>
+    </form>
+  </dialog>
+
   <!-- ============ MENÜ ============ -->
   <dialog id="menuDialog">
     <header class="dlg-head">

@@ -201,6 +201,29 @@ input[type="range"] { accent-color: var(--accent); width: 100%; min-height: 32px
   font-weight: 700;
   letter-spacing: .08em;
 }
+.section-btn {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.section-note {
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  color: var(--accent);
+  letter-spacing: normal;
+}
+.repeats { display: flex; gap: 8px; }
+.repeats .btn { flex: 1; }
 .word { display: inline-block; white-space: pre; vertical-align: bottom; }
 .seg { display: inline-flex; flex-direction: column; align-items: flex-start; vertical-align: bottom; }
 .ch {
