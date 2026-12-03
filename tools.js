@@ -5,6 +5,8 @@
 const AudioEngine = (() => {
   let context;
   return () => {
+    // iPhone sessiz modunda da ses çıksın
+    if (!context && navigator.audioSession) navigator.audioSession.type = 'playback';
     context = context || new (window.AudioContext || window.webkitAudioContext)();
     if (context.state !== 'running') context.resume().catch(() => {});
     return context;
@@ -30,6 +32,7 @@ const Metronome = (() => {
   let output = null;
   let onBeat = () => {};
   const visuals = new Set();
+  let clicks = []; // son tık zamanları
 
   // Her vuruşun gücü: 2 = ölçü başı, 1 = grup başı, 0 = ara
   const accents = () => PATTERNS[pattern].flatMap((size, g) =>
@@ -54,6 +57,7 @@ const Metronome = (() => {
       const list = accents();
       const index = beat % list.length;
       click(ctx, next, list[index]);
+      clicks = [...clicks.slice(-7), next];
       const id = setTimeout(() => { visuals.delete(id); onBeat(index, list[index]); },
         Math.max(0, (next - ctx.currentTime) * 1000));
       visuals.add(id);
@@ -69,7 +73,15 @@ const Metronome = (() => {
     visuals.forEach(clearTimeout);
     visuals.clear();
     output.disconnect(); // sıradaki tıklar da susar
+    clicks = [];
     onBeat(-1);
+  };
+
+  // Mikrofon o anda metronom tıkını mı duyuyor? (çok hızlı tempoda süzülmez)
+  const heard = (ctx) => {
+    if (!timer || 60 / bpm / (pattern.includes('/8') ? 2 : 1) < 0.25) return false;
+    const delay = ctx.outputLatency || 0;
+    return clicks.some((t) => ctx.currentTime - t > delay && ctx.currentTime - t < delay + 0.15);
   };
 
   const start = () => {
@@ -85,7 +97,7 @@ const Metronome = (() => {
   };
 
   return {
-    PATTERNS, start, stop, accents,
+    PATTERNS, start, stop, accents, heard,
     toggle: () => (timer ? stop() : start()),
     // "9/8" gibi şarkı usulünü listedeki ilk uyan düzene çevirir
     match: (rhythm) => Object.keys(PATTERNS).find((k) => k === rhythm || k.split(' ')[0] === rhythm) || '4/4',
@@ -133,7 +145,7 @@ const Tone = (() => {
     return note;
   };
 
-  return { toggle, stop };
+  return { toggle, stop, get playing() { return current >= 0; } };
 })();
 
 /* ================= Tuner (mikrofon) ================= */
@@ -177,12 +189,14 @@ const Tuner = (() => {
     stream?.getTracks().forEach((t) => t.stop());
     stream = source = null;
     timer = 0;
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
   };
 
   const start = async (onPitch) => {
     stop();
     const mine = session;
     const ctx = AudioEngine();
+    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
     const media = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
@@ -197,6 +211,7 @@ const Tuner = (() => {
     const recent = [];
     let silent = 0;
     timer = setInterval(() => {
+      if (Metronome.heard(ctx)) return;
       analyser.getFloatTimeDomainData(data);
       const hz = detect(data, ctx.sampleRate);
       if (!hz) {
@@ -220,7 +235,14 @@ const Tools = (() => {
   const NAMES = ['Do', 'Do♯', 'Re', 'Mi♭', 'Mi', 'Fa', 'Fa♯', 'Sol', 'La♭', 'La', 'Si♭', 'Si'];
   const LETTERS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
   let songId = null;
+  let loaded = ''; // şarkı açılınca seçilen düzen
   let taps = [];
+
+  const showRunning = () => {
+    const active = Metronome.running || Tone.playing;
+    document.querySelectorAll('.tools-open').forEach((b) => b.classList.toggle('running', active));
+    $('btnToneOff').disabled = !Tone.playing;
+  };
 
   const showMetronome = () => {
     $('bpmValue').textContent = Metronome.bpm;
@@ -228,7 +250,7 @@ const Tools = (() => {
     $('pattern').value = Metronome.pattern;
     $('btnMetro').textContent = Metronome.running ? '■ Durdur' : '▶ Başlat';
     $('beats').replaceChildren(...Metronome.accents().map((level) => el('span', `beat l${level}`)));
-    document.querySelectorAll('.tools-open').forEach((b) => b.classList.toggle('running', Metronome.running));
+    showRunning();
   };
 
   const onBeat = (index, level) => {
@@ -278,13 +300,11 @@ const Tools = (() => {
   const stopTone = () => {
     Tone.stop();
     $('notes').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    showRunning();
   };
 
   const toggleMic = async () => {
     if (Tuner.running) { stopMic(); return; }
-    stopTone();
-    Metronome.stop();
-    showMetronome();
     try {
       if (await Tuner.start(showPitch)) $('btnMic').textContent = '■ Mikrofonu Kapat';
     } catch {
@@ -293,7 +313,6 @@ const Tools = (() => {
   };
 
   const showTab = (name) => {
-    if (name !== 'tuner') { stopMic(); stopTone(); }
     ['metro', 'tuner'].forEach((t) => {
       $(`panel-${t}`).hidden = t !== name;
       $(`tab-${t}`).setAttribute('aria-selected', String(t === name));
@@ -303,10 +322,13 @@ const Tools = (() => {
   // Sahneye şarkı gelince tempo ve usul ondan alınır
   const useSong = (song) => {
     Metronome.stop();
+    stopTone();
     songId = song?.id || null;
     if (song) {
       Metronome.bpm = song.bpm || 100;
-      Metronome.pattern = Metronome.match(song.rhythm);
+      const saved = song.pattern in Metronome.PATTERNS && song.pattern.split(' ')[0] === song.rhythm;
+      Metronome.pattern = saved ? song.pattern : Metronome.match(song.rhythm);
+      loaded = Metronome.pattern;
     }
     showMetronome();
   };
@@ -331,15 +353,16 @@ const Tools = (() => {
       b.type = 'button';
       b.setAttribute('aria-pressed', 'false');
       b.onclick = () => {
-        stopMic();
         const playing = Tone.toggle(i);
         $('notes').querySelectorAll('button').forEach((n, j) => n.setAttribute('aria-pressed', String(j === playing)));
+        showRunning();
       };
       return b;
     }));
     Metronome.onBeat = onBeat;
     document.querySelectorAll('.tools-open').forEach((b) => { b.onclick = open; });
-    $('btnMetro').onclick = () => { stopMic(); Metronome.toggle(); showMetronome(); };
+    $('btnMetro').onclick = () => { Metronome.toggle(); showMetronome(); };
+    $('btnToneOff').onclick = stopTone;
     $('bpmDown').onclick = () => setBpm(Metronome.bpm - 1);
     $('bpmUp').onclick = () => setBpm(Metronome.bpm + 1);
     $('bpmSlider').oninput = (e) => setBpm(Number(e.target.value));
@@ -349,7 +372,11 @@ const Tools = (() => {
     $('btnSaveTempo').onclick = () => {
       const song = Store.get(songId);
       if (!song) return;
-      Store.upsert({ ...song, bpm: Metronome.bpm, rhythm: Metronome.pattern.split(' ')[0] });
+      const { pattern } = Metronome;
+      // Usule dokunulmadıysa şarkıdaki yazı (örn. 12/8) aynen kalır
+      const meter = pattern === loaded ? {} : { rhythm: pattern.split(' ')[0], pattern };
+      Store.upsert({ ...song, bpm: Metronome.bpm, ...meter });
+      loaded = pattern;
       Stage.refresh();
       toast('Tempo ve usul şarkıya kaydedildi');
     };
@@ -358,8 +385,8 @@ const Tools = (() => {
     $('tab-tuner').onclick = () => showTab('tuner');
     const dialog = $('toolsDialog');
     dialog.querySelector('[data-close]').onclick = () => dialog.close();
-    // Pencere kapanınca mikrofon ve nota susar, metronom çalmaya devam eder
-    dialog.addEventListener('close', () => { stopMic(); stopTone(); });
+    // Pencere kapanınca yalnızca mikrofon kapanır; metronom ve nota sesi sürer
+    dialog.addEventListener('close', stopMic);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') { stopMic(); stopTone(); }
     });

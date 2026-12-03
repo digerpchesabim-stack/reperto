@@ -2,6 +2,9 @@
 /* Reperto — Faz 1
    Modüller: Util · Music · ChordSheet · ChordEditor · Images · Store · Library · Editor · Stage · Scroller · WakeLock · Transfer */
 
+// Metronom/tuner ayrı dosyada; yüklenemezse sessizce atlanır
+const withTools = (action) => { if (typeof Tools !== 'undefined') action(Tools); };
+
 /* ================= Util ================= */
 const Util = (() => {
   const $ = (id) => document.getElementById(id);
@@ -456,6 +459,7 @@ const Store = (() => {
     artist: str(s.artist, 120),
     key: str(s.key, 12),
     rhythm: str(s.rhythm, 12),
+    pattern: str(s.pattern, 24), // metronom vuruş düzeni
     bpm: int(s.bpm, 20, 400, null),
     capo: int(s.capo, 0, 12, 0),
     notes: str(s.notes, 500),
@@ -1170,8 +1174,7 @@ const Stage = (() => {
     Scroller.stop();
     showPop();
     setEditing(false);
-    Tools.close();
-    Tools.useSong(song);
+    withTools((t) => { t.close(); t.useSong(song); });
     currentId = id;
     Scroller.speed = song.scrollSpeed;
     $('speed').value = song.scrollSpeed;
@@ -1195,8 +1198,7 @@ const Stage = (() => {
     if (!isOpen()) return;
     Scroller.stop();
     setEditing(false);
-    Tools.close();
-    Tools.useSong(null);
+    withTools((t) => { t.close(); t.useSong(null); });
     WakeLock.off();
     currentId = null;
     $('stageView').hidden = true;
@@ -1230,7 +1232,7 @@ const Stage = (() => {
     if (!Store.get(currentId)) { close(); return; }
     if (changedId === currentId) {
       offsets.delete(currentId);
-      Tools.useSong(Store.get(currentId));
+      withTools((t) => t.useSong(Store.get(currentId)));
     }
     queue = buildQueue(currentId);
     ['chordDialog', 'sectionDialog'].forEach((id) => { if ($(id).open) $(id).close(); });
@@ -1490,7 +1492,7 @@ Stage.init();
 Transfer.init();
 Library.render();
 // tools.js bu dosyadan sonra yüklenir
-document.addEventListener('DOMContentLoaded', () => Tools.init());
+document.addEventListener('DOMContentLoaded', () => withTools((t) => t.init()));
 
 // Başka sekmede yapılan değişiklikleri al
 window.addEventListener('storage', (e) => {
