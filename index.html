@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1012">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Reperto</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ============ KÜTÜPHANE ============ -->
+  <div id="libraryView">
+    <header class="lib-head">
+      <div class="wrap">
+        <div class="lib-title">
+          <h1>Reperto</h1>
+          <button type="button" id="btnMenu" class="btn icon" aria-label="Menü">☰</button>
+        </div>
+        <input type="search" id="search" placeholder="Şarkı, sanatçı veya söz ara…" aria-label="Ara" autocomplete="off">
+        <nav id="chips" class="chips" aria-label="Setlistler"></nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <ul id="songList" class="song-list"></ul>
+      <p id="emptyState" class="empty" hidden></p>
+    </main>
+    <button type="button" id="btnNew" class="fab">+ Yeni Şarkı</button>
+  </div>
+
+  <!-- ============ SAHNE ============ -->
+  <section id="stageView" class="stage" hidden>
+    <header class="stage-top">
+      <button type="button" id="btnBack" class="btn icon" aria-label="Geri">←</button>
+      <div class="stage-info">
+        <div class="stage-line">
+          <h2 id="stTitle"></h2>
+          <span id="stKey" class="badge key"></span>
+          <span id="stRhythm" class="badge"></span>
+        </div>
+        <div id="stSub" class="stage-sub"></div>
+      </div>
+      <div class="stage-tools">
+        <div class="group">
+          <button type="button" id="btnDown" class="btn" title="Yarım ses pes">−1</button>
+          <button type="button" id="btnUp" class="btn" title="Yarım ses tiz">+1</button>
+        </div>
+        <button type="button" id="btnChords" class="btn" aria-pressed="true">Akor</button>
+        <div class="group">
+          <button type="button" id="btnFontDown" class="btn">A−</button>
+          <button type="button" id="btnFontUp" class="btn">A+</button>
+        </div>
+        <button type="button" id="btnEdit" class="btn icon" title="Düzenle" aria-label="Düzenle">✎</button>
+        <button type="button" id="btnSaveKey" class="btn accent" hidden>Tonu kaydet</button>
+      </div>
+    </header>
+
+    <div id="stScroll" class="stage-scroll" tabindex="-1">
+      <article class="sheet">
+        <p id="stNotes" class="stage-notes" hidden></p>
+        <div id="stLyrics" class="lyrics"></div>
+      </article>
+    </div>
+
+    <footer class="stage-bottom">
+      <button type="button" id="btnPrev" class="btn icon" aria-label="Önceki şarkı">⏮</button>
+      <button type="button" id="btnPlay" class="btn play" aria-label="Kaydırmayı başlat">▶</button>
+      <input type="range" id="speed" min="1" max="10" step="1" aria-label="Kaydırma hızı">
+      <output id="speedVal" for="speed"></output>
+      <button type="button" id="btnSaveSpeed" class="btn icon" title="Hızı bu şarkıya kaydet" aria-label="Hızı kaydet">💾</button>
+      <button type="button" id="btnNext" class="btn icon" aria-label="Sonraki şarkı">⏭</button>
+    </footer>
+  </section>
+
+  <!-- ============ ŞARKI FORMU ============ -->
+  <dialog id="songDialog">
+    <form id="songForm" method="dialog" novalidate>
+      <header class="dlg-head">
+        <h3 id="formTitle">Yeni Şarkı</h3>
+        <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+      </header>
+      <div class="dlg-body">
+        <label>Şarkı Adı *<input name="title" required maxlength="120"></label>
+        <label>Sanatçı / Yöre<input name="artist" maxlength="120"></label>
+        <div class="grid">
+          <label>Ton<input name="key" maxlength="12" placeholder="Am"></label>
+          <label>Usul<input name="rhythm" maxlength="12" placeholder="4/4" list="rhythms"></label>
+          <label>BPM<input name="bpm" type="number" min="20" max="400" inputmode="numeric"></label>
+          <label>Capo<input name="capo" type="number" min="0" max="12" inputmode="numeric"></label>
+        </div>
+        <datalist id="rhythms">
+          <option value="2/4"><option value="3/4"><option value="4/4"><option value="5/8">
+          <option value="6/8"><option value="7/8"><option value="9/8"><option value="10/8">
+        </datalist>
+        <label>Sahne Notu<input name="notes" maxlength="500" placeholder="Örn: Girişi bağlama yapacak"></label>
+        <fieldset>
+          <legend>Kategori / Setlist</legend>
+          <div id="formCats" class="checks"></div>
+          <input name="newCategory" maxlength="40" placeholder="Yeni liste adı (isteğe bağlı)">
+        </fieldset>
+        <label>Sözler ve Akorlar
+          <textarea name="lyrics" rows="12" spellcheck="false" placeholder="[Am]Akoru hecenin [G]önüne yaz&#10;[Nakarat]"></textarea>
+        </label>
+        <label>Varsayılan kaydırma hızı: <b id="formSpeedVal"></b>
+          <input name="scrollSpeed" type="range" min="1" max="10" step="1">
+        </label>
+      </div>
+      <footer class="dlg-foot">
+        <button type="button" id="btnDelete" class="btn danger">Sil</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Vazgeç</button>
+        <button type="submit" class="btn accent">Kaydet</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ============ MENÜ ============ -->
+  <dialog id="menuDialog">
+    <header class="dlg-head">
+      <h3>Menü</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+    </header>
+    <div class="dlg-body">
+      <button type="button" id="btnExport" class="btn wide">Dışa Aktar (.json)</button>
+      <button type="button" id="btnImport" class="btn wide">İçe Aktar (.json)</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+      <p class="hint">Dosyayı WhatsApp'tan grup arkadaşlarına gönderebilirsin.</p>
+    </div>
+  </dialog>
+
+  <!-- ============ İÇE AKTARMA SEÇİMİ ============ -->
+  <dialog id="importDialog">
+    <header class="dlg-head">
+      <h3>İçe Aktar</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+    </header>
+    <div class="dlg-body">
+      <p id="importSummary"></p>
+      <button type="button" id="btnMerge" class="btn wide accent">Birleştir</button>
+      <p class="hint">Yeni şarkılar eklenir. Aynı şarkıda son düzenlenen sürüm kalır.</p>
+      <button type="button" id="btnReplace" class="btn wide danger">Üstüne Yaz</button>
+      <p class="hint">Bu cihazdaki tüm şarkı ve listeler silinir, dosyadakiler gelir.</p>
+    </div>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
