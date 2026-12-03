@@ -158,6 +158,79 @@ const Music = (() => {
   return { isChord, transposeChord, transposeLyrics, plainText, parseSection, setSectionNote, renderLyrics };
 })();
 
+/* ================= Karar (başlangıç tonu) ================= */
+const Karar = (() => {
+  const LABELS = [
+    [9, 'La (A)'], [10, 'Si♭ (Bb)'], [11, 'Si (B)'], [0, 'Do (C)'], [1, 'Do# (C#)'], [2, 'Re (D)'],
+    [3, 'Mi♭ (Eb)'], [4, 'Mi (E)'], [5, 'Fa (F)'], [6, 'Fa# (F#)'], [7, 'Sol (G)'], [8, 'Sol# (G#)'],
+  ];
+  const BASE = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11, do: 0, re: 2, mi: 4, fa: 5, sol: 7, la: 9, si: 11 };
+  const SOLFEGE = /^(do|re|mi|fa|sol|la|si)\s*(#|♯|diyez|bemol|b|♭)?(?=$|[^a-zçğöşü]|m(?![a-zçğöşü])|maj|min|dim|sus|add|aug)/;
+  const LETTER = /^([a-g])(#|♯|b|♭)?(?=$|[^a-zçğöşü]|m|dim|sus|add|aug)/;
+
+  // "Dm", "D7", "Re Minör" -> { pc: 2, minor }; ton değilse null
+  const parse = (value) => {
+    const text = String(value || '').trim().replace(/[İIı]/g, 'i').toLowerCase();
+    const m = text.match(SOLFEGE) || text.match(LETTER);
+    if (!m) return null;
+    const sharp = /^(#|♯|diyez)$/.test(m[2] || '');
+    const flat = /^(b|♭|bemol)$/.test(m[2] || '');
+    const rest = text.slice(m[0].length).trim();
+    return { pc: (BASE[m[1]] + (sharp ? 1 : flat ? -1 : 0) + 12) % 12, minor: /^(m(?!aj)|min)/.test(rest) };
+  };
+
+  const of = (song) => parse(song.startKey || song.key)?.pc ?? null;
+
+  // Transpoze: akor yazımı aynen kayar, "Re Minör" gibi yazım harfe çevrilir
+  const shift = (value, steps) => {
+    if (!value || !(steps % 12)) return value;
+    if (Music.isChord(value)) return Music.transposeChord(value, steps);
+    const found = parse(value);
+    if (!found) return value;
+    const note = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'][(found.pc + steps + 120) % 12];
+    return note + (found.minor ? 'm' : '');
+  };
+
+  return { LABELS, parse, of, shift };
+})();
+
+/* ================= Plays (çalınma geçmişi, referans linki) ================= */
+const Plays = (() => {
+  const MAX = 200;
+
+  const clean = (list) => [...new Set((Array.isArray(list) ? list : [])
+    .map((v) => (typeof v === 'string' ? Date.parse(v) : NaN))
+    .filter(Number.isFinite)
+    .map((t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')))]
+    .sort().slice(-MAX);
+
+  const last = (song) => (song.playHistory.length ? Date.parse(song.playHistory[song.playHistory.length - 1]) : 0);
+
+  // Takvim günü farkı
+  const ago = (song) => {
+    const time = last(song);
+    if (!time) return 'Yeni / Çalınmadı';
+    const day = (d) => new Date(d).setHours(0, 0, 0, 0);
+    const days = Math.round((day(Date.now()) - day(time)) / 86400000);
+    return days <= 0 ? 'Bugün çalındı' : days === 1 ? 'Dün çalındı' : `${days} gün önce`;
+  };
+
+  // Yalnızca http(s); şema yazılmamışsa https eklenir
+  const link = (value) => {
+    let text = typeof value === 'string' ? value.trim() : '';
+    if (!text || /\s/.test(text)) return '';
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(text)) text = `https://${text}`;
+    try {
+      const url = new URL(text);
+      return /^https?:$/.test(url.protocol) && url.hostname.includes('.') && url.href.length <= 2000 ? url.href : '';
+    } catch { return ''; }
+  };
+
+  const format = (iso) => new Date(iso).toLocaleString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  return { clean, last, ago, link, format };
+})();
+
 /* ================= ChordSheet (akoru üst satırda olan metni çevirir) ================= */
 const ChordSheet = (() => {
   const FILLER = /^(\||-|–|\/|\(?[x×]\d+\)?)$/i;
@@ -239,7 +312,7 @@ const ChordSheet = (() => {
     return { text: out.join('\n'), count };
   };
 
-  return { convert };
+  return { convert, isChordLine, isLyric };
 })();
 
 /* ================= ChordEditor (dokunarak akor düzenleme) ================= */
@@ -523,6 +596,9 @@ const Store = (() => {
     title: str(s.title, 120) || 'Adsız',
     artist: str(s.artist, 120),
     key: str(s.key, 12),
+    startKey: str(s.startKey, 12),
+    referenceUrl: Plays.link(s.referenceUrl),
+    playHistory: Plays.clean(s.playHistory),
     rhythm: str(s.rhythm, 12),
     pattern: str(s.pattern, 24), // metronom vuruş düzeni
     bpm: int(s.bpm, 20, 400, null),
@@ -551,6 +627,7 @@ const Store = (() => {
         fontSize: int(settings.fontSize, 12, 44, 20),
         showChords: settings.showChords !== false,
         theme: UI.THEMES.includes(settings.theme) ? settings.theme : 'akustik-kafe',
+        sort: ['default', 'stale', 'most', 'az'].includes(settings.sort) ? settings.sort : 'default',
       },
     };
   };
@@ -618,6 +695,14 @@ const Store = (() => {
     return clean;
   };
 
+  // updatedAt değişmez: "çalındı" işareti, birleştirmede başkasının söz düzeltmesini ezmesin
+  const setPlays = (id, list) => {
+    const song = get(id);
+    if (!song) return false;
+    song.playHistory = Plays.clean(list);
+    return save();
+  };
+
   const remove = (id) => { data.songs = data.songs.filter((s) => s.id !== id); save(); };
 
   const addCategory = (name) => {
@@ -650,11 +735,14 @@ const Store = (() => {
       if (i < 0) { data.songs.push(song); result.added++; return; }
       const mine = data.songs[i];
       const categories = unique([...mine.categories, ...song.categories]);
+      // İki cihazın çalınma geçmişi birleşir
+      const playHistory = Plays.clean([...mine.playHistory, ...song.playHistory]);
       if (song.updatedAt > mine.updatedAt) {
-        data.songs[i] = { ...song, id: mine.id, categories };
+        data.songs[i] = { ...song, id: mine.id, categories, playHistory };
         result.updated++;
       } else {
         mine.categories = categories;
+        mine.playHistory = playHistory;
         result.same++;
       }
     });
@@ -669,7 +757,7 @@ const Store = (() => {
   };
 
   return {
-    KEY, MAX_LYRICS, load, save, get, pruneImages, list, upsert, remove, addCategory, removeCategory, merge, replace, parseData,
+    KEY, MAX_LYRICS, load, save, get, pruneImages, list, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get settings() { return data.settings; },
     get snapshot() { return data; },
@@ -680,6 +768,7 @@ const Store = (() => {
 const Library = (() => {
   const { $, el, fold } = Util;
   let category = ''; // '' = Tümü
+  let tone = null;   // karar sesi (0-11), null = tüm tonlar
 
   const chip = (label, name) => {
     const wrap = el('div', 'chip' + (category === name ? ' active' : ''));
@@ -729,18 +818,54 @@ const Library = (() => {
   };
 
   const card = (song, snippet) => {
-    const li = el('li');
+    const li = el('li', 'song-item');
     const btn = el('button', 'card');
     btn.type = 'button';
     const main = el('span', 'card-main');
     main.append(el('span', 'card-title', song.title), el('span', 'card-artist', song.artist));
     if (snippet) main.append(el('span', 'card-snippet', `“${snippet}”`));
     const badges = el('span', 'badges');
-    badges.append(el('span', 'badge key', song.key), el('span', 'badge', song.rhythm));
-    btn.append(main, badges);
+    badges.append(el('span', 'badge key', song.key), el('span', 'badge', song.rhythm), el('span', 'badge played', Plays.ago(song)));
+    main.append(badges);
+    btn.append(main);
     btn.onclick = () => Stage.open(song.id);
     li.append(btn);
+    if (song.referenceUrl) {
+      const link = el('a', 'btn listen');
+      link.href = song.referenceUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.setAttribute('aria-label', `${song.title}: dinle`);
+      link.append(UI.icon('headphones'), 'Dinle');
+      li.append(link);
+    }
     return li;
+  };
+
+  const arrange = (songs) => {
+    const { sort } = Store.settings;
+    if (sort === 'stale') songs.sort((a, b) => Plays.last(a) - Plays.last(b));
+    if (sort === 'most') songs.sort((a, b) => b.playHistory.length - a.playHistory.length);
+    return songs; // varsayılan ve A-Z: ada göre (Store.list sıralar)
+  };
+
+  // Sahnedeki önceki/sonraki, ekrandaki liste sırasını izler
+  const order = () => arrange(Store.list(category).filter((s) => tone === null || Karar.of(s) === tone)).map((s) => s.id);
+
+  const renderTones = (songs) => {
+    const counts = new Array(12).fill(0);
+    songs.forEach((s) => { const pc = Karar.of(s); if (pc !== null) counts[pc]++; });
+    const button = (pc, label) => {
+      const btn = el('button', 'tone' + (pc !== null && !counts[pc] ? ' none' : ''), pc === null ? label : `${label} · ${counts[pc]}`);
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(tone === pc));
+      btn.onclick = () => { tone = tone === pc ? null : pc; renderList(); };
+      return btn;
+    };
+    const bar = $('tones');
+    const left = bar.scrollLeft;
+    bar.replaceChildren(button(null, 'Tüm Tonlar'), ...Karar.LABELS.map(([pc, label]) => button(pc, label)));
+    bar.scrollLeft = left;
   };
 
   const renderWebSearch = () => {
@@ -753,15 +878,18 @@ const Library = (() => {
   const renderList = () => {
     renderWebSearch();
     const query = fold($('search').value).trim().replace(/\s+/g, ' ');
-    const cards = [];
-    Store.list(category).forEach((song) => {
+    const hits = [];
+    arrange(Store.list(category)).forEach((song) => {
       const hit = match(song, query);
-      if (hit) cards.push(card(song, hit.snippet));
+      if (hit) hits.push({ song, snippet: hit.snippet });
     });
+    renderTones(hits.map((h) => h.song));
+    const cards = hits.filter((h) => tone === null || Karar.of(h.song) === tone).map((h) => card(h.song, h.snippet));
     $('songList').replaceChildren(...cards);
     const empty = $('emptyState');
     empty.hidden = cards.length > 0;
     empty.textContent = query ? 'Eşleşen şarkı yok.'
+      : tone !== null ? 'Bu tonda şarkı yok.'
       : category ? 'Bu listede şarkı yok. Şarkıyı düzenleyip bu listeyi işaretle.'
       : 'Henüz şarkı yok.';
   };
@@ -770,10 +898,12 @@ const Library = (() => {
 
   const init = () => {
     $('search').addEventListener('input', renderList);
+    $('sort').value = Store.settings.sort;
+    $('sort').onchange = (e) => { Store.settings.sort = e.target.value; Store.save(); renderList(); };
     $('btnNew').onclick = () => Editor.open(null, category);
   };
 
-  return { init, render, get category() { return category; } };
+  return { init, render, order, get category() { return category; } };
 })();
 
 /* ================= Editor (ekle / düzenle) ================= */
@@ -785,12 +915,13 @@ const Editor = (() => {
   let added = new Map(); // henüz kaydedilmemiş görseller
   let busy = false;
   let session = 0;      // her açılışta artar
+  let plays = [];       // formdaki çalınma geçmişi
   const DRAFT = 'repertone_draft';
-  const TEXT = ['title', 'artist', 'key', 'rhythm', 'bpm', 'capo', 'notes', 'newCategory', 'lyrics', 'scrollSpeed'];
+  const TEXT = ['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'capo', 'notes', 'newCategory', 'lyrics', 'scrollSpeed'];
 
   const form = () => $('songForm');
   const field = (name) => form().elements.namedItem(name);
-  const snapshot = () => JSON.stringify([...new FormData(form()), images]);
+  const snapshot = () => JSON.stringify([...new FormData(form()), images, plays]);
   const showSpeed = () => { $('formSpeedVal').textContent = field('scrollSpeed').value; };
 
   const showImages = () => {
@@ -804,6 +935,32 @@ const Editor = (() => {
       box.append(Images.element(id, added.get(id)), del);
       return box;
     }));
+  };
+
+  const showPlays = () => {
+    $('formPlaysBox').hidden = !editing;
+    $('formPlays').replaceChildren(...(plays.length ? [...plays].reverse().map((iso) => {
+      const row = el('li');
+      const del = el('button', 'btn icon');
+      del.type = 'button';
+      del.append(UI.icon('close'));
+      del.setAttribute('aria-label', `${Plays.format(iso)} kaydını sil`);
+      del.onclick = () => { plays = plays.filter((p) => p !== iso); showPlays(); saveDraft(); };
+      row.append(el('span', '', Plays.format(iso)), del);
+      return row;
+    }) : [el('li', 'hint', 'Henüz çalınmadı.')]));
+  };
+
+  // OCR sonucu sözlerin sonuna eklenir; "Geri al" ile dönülebilir
+  const insertText = (lyrics, key) => {
+    const box = field('lyrics');
+    const before = box.value;
+    const next = [before.trimEnd(), lyrics].filter(Boolean).join('\n\n');
+    box.value = next.slice(0, Store.MAX_LYRICS);
+    setUndo(before);
+    if (!field('key').value && key) field('key').value = guessedKey = key;
+    saveDraft();
+    return next.length <= Store.MAX_LYRICS;
   };
 
   const addFiles = async (files) => {
@@ -828,9 +985,11 @@ const Editor = (() => {
   };
 
   let beforeConvert = null;
+  let guessedKey = '';
 
   const setUndo = (value) => {
     beforeConvert = value;
+    guessedKey = '';
     $('btnUndoConvert').hidden = value === null;
   };
 
@@ -870,6 +1029,7 @@ const Editor = (() => {
       values: Object.fromEntries(TEXT.map((n) => [n, field(n).value])),
       cats: new FormData(form()).getAll('cat'),
       images,
+      plays,
     };
     try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch { /* dolu */ }
   };
@@ -882,6 +1042,7 @@ const Editor = (() => {
     $('formCats').querySelectorAll('input').forEach((box) => { box.checked = (draft.cats || []).includes(box.value); });
     images = [...(draft.images || [])];
     showImages();
+    if (draft.plays) { plays = Plays.clean(draft.plays); showPlays(); }
     showSpeed();
     initial = '';
     toast('Kaydedilmemiş şarkı geri getirildi');
@@ -911,7 +1072,7 @@ const Editor = (() => {
     form().reset();
     $('formTitle').textContent = editing ? 'Şarkıyı Düzenle' : 'Yeni Şarkı';
     $('btnDelete').hidden = !editing;
-    ['title', 'artist', 'key', 'rhythm', 'bpm', 'notes', 'lyrics', 'scrollSpeed'].forEach((n) => {
+    ['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'notes', 'lyrics', 'scrollSpeed'].forEach((n) => {
       field(n).value = song[n] ?? '';
     });
     field('capo').value = song.capo || '';
@@ -930,6 +1091,9 @@ const Editor = (() => {
     images = [...(editing?.images || [])];
     added = new Map();
     showImages();
+    plays = [...(editing?.playHistory || [])];
+    showPlays();
+    Ocr.reset();
     if (prefill) {
       ['title', 'key', 'lyrics'].forEach((n) => { field(n).value = prefill[n] || ''; });
     }
@@ -946,10 +1110,17 @@ const Editor = (() => {
   const submit = async (event) => {
     event.preventDefault();
     if (busy) { toast('Görsel hazırlanıyor, bekle'); return; }
+    if (Ocr.running) { toast('Sözler çıkarılıyor, bekle ya da iptal et'); return; }
     const data = new FormData(form());
     if (!String(data.get('title')).trim()) {
       toast('Şarkı adı gerekli');
       field('title').focus();
+      return;
+    }
+    const reference = String(data.get('referenceUrl')).trim();
+    if (reference && !Plays.link(reference)) {
+      toast('Link geçersiz (örn. youtube.com/…)');
+      field('referenceUrl').focus();
       return;
     }
     busy = true;
@@ -965,9 +1136,9 @@ const Editor = (() => {
     const categories = data.getAll('cat');
     const newList = Store.addCategory(data.get('newCategory'));
     if (newList) categories.push(newList);
-    const values = Object.fromEntries(['title', 'artist', 'key', 'rhythm', 'bpm', 'capo', 'notes', 'lyrics', 'scrollSpeed']
+    const values = Object.fromEntries(['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'capo', 'notes', 'lyrics', 'scrollSpeed']
       .map((n) => [n, data.get(n)]));
-    const saved = Store.upsert({ ...(editing || {}), ...values, categories, images });
+    const saved = Store.upsert({ ...(editing || {}), ...values, categories, images, playHistory: plays });
     clearDraft();
     $('songDialog').close();
     Library.render();
@@ -992,7 +1163,12 @@ const Editor = (() => {
     $('btnAddImage').onclick = () => $('imageFile').click();
     $('imageFile').onchange = addImages;
     $('btnConvert').onclick = convertAll;
-    $('btnUndoConvert').onclick = () => { field('lyrics').value = beforeConvert; setUndo(null); };
+    $('btnUndoConvert').onclick = () => {
+      field('lyrics').value = beforeConvert;
+      if (guessedKey && field('key').value === guessedKey) field('key').value = '';
+      setUndo(null);
+      saveDraft();
+    };
     field('lyrics').addEventListener('paste', onPaste);
     // Elle yazmaya başlayınca eski hale dönme kapanır (yeni yazılan kaybolmasın)
     field('lyrics').addEventListener('input', () => setUndo(null));
@@ -1002,6 +1178,7 @@ const Editor = (() => {
       if (dialog.open) return;
       session++;
       busy = false;
+      Ocr.reset();
       clearDraft();
       Store.pruneImages();
     });
@@ -1015,7 +1192,209 @@ const Editor = (() => {
     dialog.addEventListener('cancel', (e) => { if (!canClose()) e.preventDefault(); });
   };
 
-  return { init, open, addFiles, restore, append };
+  return { init, open, addFiles, restore, append, insertText, get session() { return session; } };
+})();
+
+/* ================= Ocr (ekran görüntüsünden söz ve akor) ================= */
+const Ocr = (() => {
+  const { $, toast } = Util;
+  // Yalnızca ilk kullanımda indirilir; sayfa açılışını yavaşlatmaz
+  const SRC = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  let library = null;
+  let job = null; // süren iş; iptalde null olur
+
+  const load = () => library || (library = new Promise((resolve, reject) => {
+    if (window.Tesseract) { resolve(window.Tesseract); return; }
+    const script = document.createElement('script');
+    const fail = () => { library = null; script.remove(); reject(new Error('indirilemedi')); };
+    script.src = SRC;
+    script.crossOrigin = 'anonymous';
+    script.onload = () => (window.Tesseract ? resolve(window.Tesseract) : fail());
+    script.onerror = fail;
+    document.head.append(script);
+  }));
+
+  // Gri tona çevirir, küçükse büyütür, koyu zemini ters çevirir
+  const prepare = (file) => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(img.naturalWidth < 1400 ? 2 : 1, 2400 / img.naturalWidth, 8000 / img.naturalHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      const picture = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const px = picture.data;
+      let total = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        px[i] = px[i + 1] = px[i + 2] = (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) / 1000;
+        total += px[i];
+      }
+      if (total / (px.length / 4) < 128) {
+        for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = 255 - px[i];
+      }
+      ctx.putImageData(picture, 0, 0);
+      resolve(canvas);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('görsel')); };
+    img.src = url;
+  });
+
+  const tidy = (word) => word.replace(/♯/g, '#').replace(/♭/g, 'b').replace(/^[|.,:;'"‘’“”]+|[|.,:;'"‘’“”]+$/g, '');
+
+  // Akorun yatay konumu, alttaki sözde hangi harfe denk geliyor
+  const merge = (chords, words) => {
+    let text = '';
+    const spans = words.map((w) => {
+      if (text) text += ' ';
+      const start = text.length;
+      text += w.text;
+      return { start, length: w.text.length, x0: w.bbox.x0, x1: w.bbox.x1 };
+    });
+    let out = '';
+    let done = 0;
+    const tail = [];
+    chords.forEach((c) => {
+      const span = spans.find((s) => c.bbox.x0 < s.x1);
+      if (!span) { tail.push(`[${c.text}]`); return; }
+      const part = Math.max(0, c.bbox.x0 - span.x0) / Math.max(1, span.x1 - span.x0);
+      const at = Math.max(done, span.start + Math.min(span.length - 1, Math.round(part * span.length)));
+      out += `${text.slice(done, at)}[${c.text}]`;
+      done = at;
+    });
+    return [out + text.slice(done), ...tail].join(' ');
+  };
+
+  // Tesseract satırlarını "[Am]söz" biçimine çevirir
+  const assemble = (lines) => {
+    const rows = lines.map((line) => {
+      const words = (line.words || []).filter((w) => w.text.trim()).map((w) => ({ text: w.text.trim(), bbox: w.bbox }));
+      const cleaned = words.map((w) => ({ ...w, text: tidy(w.text) })).filter((w) => w.text);
+      const isChords = ChordSheet.isChordLine(cleaned.map((w) => w.text).join(' '));
+      return { words: isChords ? cleaned : words, isChords, bbox: line.bbox };
+    }).filter((r) => r.words.length);
+    if (!rows.length) return '';
+    const heights = rows.map((r) => r.bbox.y1 - r.bbox.y0).sort((a, b) => a - b);
+    const height = heights[Math.floor(heights.length / 2)];
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (i && row.bbox.y0 - rows[i - 1].bbox.y1 > height * 1.6) out.push('');
+      if (!row.isChords) { out.push(row.words.map((w) => w.text).join(' ')); continue; }
+      const chords = row.words.filter((w) => Music.isChord(w.text));
+      const extra = row.words.filter((w) => !Music.isChord(w.text)).map((w) => w.text);
+      const next = rows[i + 1];
+      if (next && !next.isChords && next.bbox.y0 - row.bbox.y1 < height * 1.6
+        && ChordSheet.isLyric(next.words.map((w) => w.text).join(' '))) {
+        out.push([merge(chords, next.words), ...extra].join(' '));
+        i++;
+      } else {
+        out.push(row.words.map((w) => (Music.isChord(w.text) ? `[${w.text}]` : w.text)).join(' '));
+      }
+    }
+    return out.join('\n').trim();
+  };
+
+  // En sık geçen ile ilk akor: ilk akor tonu belirler, o yoksa en sık geçen
+  const guessKey = (text) => {
+    const chords = [...text.matchAll(/\[([^\[\]]*)\]/g)].map((m) => m[1]).filter(Music.isChord);
+    return chords[0]?.match(/^[A-G][#b]?(m(?!aj))?/)?.[0] || '';
+  };
+
+  const show = (text, percent) => {
+    $('ocrStatus').hidden = text === null;
+    $('btnOcrCancel').hidden = !job;
+    $('btnOcr').disabled = $('btnOcrPaste').disabled = Boolean(job);
+    if (text === null) return;
+    $('ocrText').textContent = percent === undefined ? text : `${text} %${Math.round(percent * 100)}`;
+    $('ocrBar').hidden = percent === undefined;
+    if (percent !== undefined) $('ocrBar').value = percent;
+  };
+
+  const reset = () => {
+    const old = job;
+    job = null;
+    old?.worker?.terminate().catch(() => {});
+    old?.cancel();
+    show(null);
+  };
+
+  const run = async (file) => {
+    if (job || !file) return;
+    let cancel;
+    const cancelled = new Promise((_, reject) => { cancel = () => reject(new Error('iptal')); });
+    cancelled.catch(() => {});
+    const mine = job = { cancel, worker: null };
+    const step = (promise) => Promise.race([promise, cancelled]);
+    try {
+      show('Hazırlanıyor… (ilk kullanımda internet gerekir)');
+      const [engine, canvas] = await step(Promise.all([load(), prepare(file)]));
+      const creating = engine.createWorker(['tur', 'eng'], 1, {
+        logger: (m) => {
+          if (job !== mine) return;
+          if (m.status === 'recognizing text') show('Okunuyor', m.progress);
+          else show('Dil dosyaları yükleniyor…');
+        },
+        errorHandler: () => mine.cancel(),
+      });
+      // İptal sonradan gelirse açılan işçi de kapatılır
+      creating.then((w) => { if (job !== mine) w.terminate(); }, () => {});
+      mine.worker = await step(creating);
+      const { data } = await step(mine.worker.recognize(canvas));
+      const text = data.lines?.length ? assemble(data.lines) : ChordSheet.convert(data.text || '').text.trim();
+      if (!text) toast('Görselde yazı bulunamadı');
+      else if (Editor.insertText(text, guessKey(text))) toast('Sözler eklendi, kaydetmeden kontrol et');
+      else toast('Sözler çok uzun, sonu kesildi');
+    } catch (error) {
+      if (job === mine) {
+        toast(error.message === 'görsel' ? 'Görsel açılamadı' : 'Okunamadı. İnternet bağlantısını kontrol et.');
+      }
+    }
+    if (job === mine) reset();
+  };
+
+  const fromClipboard = async () => {
+    const mine = Editor.session;
+    const stale = () => mine !== Editor.session || !$('songDialog').open;
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith('image/'));
+        if (!type) continue;
+        const picture = await item.getType(type);
+        if (!stale()) run(picture);
+        return;
+      }
+      toast('Panoda görsel yok');
+    } catch {
+      toast('Pano okunamadı, görseli "Görsel Seç" ile ekle');
+    }
+  };
+
+  const init = () => {
+    $('btnOcr').onclick = () => $('ocrFile').click();
+    $('ocrFile').onchange = (e) => {
+      const [file] = e.target.files;
+      e.target.value = '';
+      run(file);
+    };
+    $('btnOcrPaste').onclick = fromClipboard;
+    $('btnOcrCancel').onclick = reset;
+    // Form açıkken Ctrl+V ile görsel (metin yapıştırma etkilenmez)
+    $('songDialog').addEventListener('paste', (e) => {
+      const items = [...(e.clipboardData?.items || [])];
+      const image = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+      if (!image || e.clipboardData.getData('text/plain')) return;
+      e.preventDefault();
+      run(image.getAsFile());
+    });
+  };
+
+  return { init, reset, assemble, get running() { return Boolean(job); } };
 })();
 
 /* ================= Scroller (otomatik kaydırma) ================= */
@@ -1172,6 +1551,8 @@ const Stage = (() => {
     }
 
     $('btnSaveKey').hidden = !steps;
+    $('stListen').hidden = !song.referenceUrl;
+    if (song.referenceUrl) $('stListen').href = song.referenceUrl; else $('stListen').removeAttribute('href');
     $('btnPrev').disabled = index <= 0;
     $('btnNext').disabled = index < 0 || index >= queue.length - 1;
     applySettings();
@@ -1184,7 +1565,7 @@ const Stage = (() => {
     $('btnChords').setAttribute('aria-pressed', String(showChords));
   };
 
-  const POPS = [['btnFont', 'popFont'], ['btnMore', 'popMore']];
+  const POPS = [['btnFont', 'popFont'], ['btnMore', 'popMore'], ['stKey', 'popKey']];
 
   const showPop = (openId) => {
     POPS.forEach(([button, pop]) => {
@@ -1303,7 +1684,7 @@ const Stage = (() => {
   };
 
   const buildQueue = (id) => {
-    let ids = Store.list(Library.category).map((s) => s.id);
+    let ids = Library.order();
     if (!ids.includes(id)) ids = Store.list('').map((s) => s.id);
     return ids;
   };
@@ -1373,7 +1754,8 @@ const Stage = (() => {
       offsets.delete(currentId);
       withTools((t) => t.useSong(Store.get(currentId)));
     }
-    queue = buildQueue(currentId);
+    queue = queue.filter((id) => Store.get(id));
+    if (!queue.includes(currentId)) queue = buildQueue(currentId);
     ['chordDialog', 'sectionDialog'].forEach((id) => { if ($(id).open) $(id).close(); });
     undoStack = [];
     $('btnUndo').disabled = true;
@@ -1384,6 +1766,41 @@ const Stage = (() => {
     render();
   };
 
+  // Ton rozeti: aynı karar sesiyle başlayan diğer şarkılar
+  const fillKeyPop = () => {
+    const song = Store.get(currentId);
+    const pc = Karar.of(song);
+    const items = [];
+    const button = (text, action) => {
+      const b = Util.el('button', 'btn', text);
+      b.type = 'button';
+      b.onclick = action;
+      items.push(b);
+    };
+    if (offset()) button('Orijinal tona dön', () => { offsets.delete(currentId); showPop(); render(); });
+    const name = Karar.LABELS.find(([value]) => value === pc)?.[1];
+    items.push(Util.el('p', 'hint', name ? `Karar: ${name}` : 'Bu şarkıda ton yazılı değil.'));
+    if (name) {
+      const others = Store.list('').filter((s) => s.id !== currentId && Karar.of(s) === pc);
+      others.forEach((s) => button(`${s.title} · ${s.startKey || s.key}`, () => jump(s.id)));
+      if (!others.length) items.push(Util.el('p', 'hint', 'Bu tonda başka şarkı yok.'));
+    }
+    $('popKey').replaceChildren(...items);
+  };
+
+  const jump = (id) => {
+    if (!queue.includes(id)) queue = buildQueue(id);
+    history.replaceState({ song: id }, '');
+    load(id);
+  };
+
+  const markPlayed = () => {
+    const song = Store.get(currentId);
+    // Art arda dokunma iki kayıt açmasın
+    if (Math.abs(Date.now() - Plays.last(song)) < 120000) { toast('Az önce işaretlendi'); return; }
+    if (Store.setPlays(currentId, [...song.playHistory, new Date().toISOString()])) toast('Çalındı olarak işaretlendi');
+  };
+
   const transpose = (dir) => {
     offsets.set(currentId, (offset() + dir) % 12);
     render();
@@ -1392,8 +1809,8 @@ const Stage = (() => {
   const saveKey = () => {
     const song = Store.get(currentId);
     const steps = offset();
-    const key = Music.transposeChord(song.key, steps);
-    Store.upsert({ ...song, key, lyrics: Music.transposeLyrics(song.lyrics, steps) });
+    const key = Karar.shift(song.key, steps);
+    Store.upsert({ ...song, key, startKey: Karar.shift(song.startKey, steps), lyrics: Music.transposeLyrics(song.lyrics, steps) });
     offsets.delete(currentId);
     render();
     toast(key ? `Yeni ton kaydedildi: ${key}` : 'Yeni ton kaydedildi');
@@ -1480,14 +1897,18 @@ const Stage = (() => {
     $('btnDown').onclick = () => transpose(-1);
     $('btnUp').onclick = () => transpose(1);
     $('btnSaveKey').onclick = saveKey;
-    $('stKey').onclick = () => { offsets.delete(currentId); render(); };
+    $('btnPlayed').onclick = markPlayed;
     $('stStrip').onclick = () => setCompact(false);
     POPS.forEach(([button, pop]) => {
-      $(button).onclick = () => showPop($(pop).hidden ? pop : undefined);
+      $(button).onclick = () => {
+        const opening = $(pop).hidden;
+        if (opening && pop === 'popKey') fillKeyPop();
+        showPop(opening ? pop : undefined);
+      };
     });
     // Dışarı dokununca açılır kutular kapanır
     document.addEventListener('pointerdown', (e) => {
-      if (!e.target.closest('.pop-wrap')) showPop();
+      if (!e.target.closest('.pop-wrap, #popKey, #stKey')) showPop();
     });
     $('btnChords').onclick = () => {
       Store.settings.showChords = !Store.settings.showChords;
@@ -1628,6 +2049,7 @@ Store.load();
 UI.init();
 Library.init();
 Editor.init();
+Ocr.init();
 Stage.init();
 Transfer.init();
 Library.render();

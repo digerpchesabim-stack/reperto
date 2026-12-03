@@ -652,3 +652,35 @@ h4 { margin: 6px 0 -4px; font-size: .75rem; letter-spacing: .08em; text-transfor
   .lib-bar .btn { min-height: 40px; }
   .lib-head { position: static; }
 }
+
+/* ---------- Sıralama ve ton filtresi ---------- */
+.search-row { display: flex; gap: 8px; }
+.search-row #search { flex: 1; min-width: 0; }
+#sort { flex: none; width: 118px; border-radius: 999px; color: var(--text-secondary); text-overflow: ellipsis; }
+.tones { display: flex; gap: 6px; overflow-x: auto; padding-top: 8px; scrollbar-width: none; }
+.tones::-webkit-scrollbar { display: none; }
+.tone { flex: none; min-height: 34px; padding: 0 10px; font-size: .82rem; white-space: nowrap; background: transparent; border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer; }
+.tone.none { opacity: .4; }
+.tone[aria-pressed="true"] { opacity: 1; color: var(--chord-color); border-color: var(--chord-color); background: var(--chord-bg); font-weight: 700; }
+
+/* ---------- Kart: rozetler ve Dinle ---------- */
+.song-item { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.song-item .card { flex: 1; min-width: 0; }
+.card .badges { display: flex; flex-wrap: wrap; margin-top: 6px; }
+.badge.played { color: var(--text-secondary); font-weight: 500; }
+a.btn { color: var(--text-primary); text-decoration: none; }
+.listen { flex: none; flex-direction: column; gap: 4px; padding: 0 8px; font-size: .75rem; background: var(--bg-surface); }
+
+/* ---------- Sahne: ton listesi ---------- */
+.stage-top { position: relative; }
+.key-pop { top: 100%; left: 8px; right: auto; width: min(320px, calc(100% - 16px)); max-height: 50vh; overflow-y: auto; }
+.key-pop .btn { flex: none; white-space: normal; text-align: left; padding-block: 8px; }
+
+/* ---------- Form: OCR ve geçmiş ---------- */
+.ocr .hint { margin-top: 8px; }
+.ocr-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.ocr-status span { flex: 1; min-width: 0; }
+.ocr-status progress { order: 1; width: 100%; height: 8px; accent-color: var(--accent-primary); }
+.plays { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
+.plays li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.plays .btn { background: transparent; border-color: transparent; }
