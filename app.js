@@ -716,6 +716,9 @@ const Editor = (() => {
   let images = [];      // formdaki görsel id'leri
   let added = new Map(); // henüz kaydedilmemiş görseller
   let busy = false;
+  let session = 0;      // her açılışta artar
+  const DRAFT = 'repertone_draft';
+  const TEXT = ['title', 'artist', 'key', 'rhythm', 'bpm', 'capo', 'notes', 'newCategory', 'lyrics', 'scrollSpeed'];
 
   const form = () => $('songForm');
   const field = (name) => form().elements.namedItem(name);
@@ -728,28 +731,31 @@ const Editor = (() => {
       const del = el('button', 'btn icon', '✕');
       del.type = 'button';
       del.setAttribute('aria-label', 'Görseli kaldır');
-      del.onclick = () => { images = images.filter((i) => i !== id); showImages(); };
+      del.onclick = () => { images = images.filter((i) => i !== id); showImages(); saveDraft(); };
       box.append(Images.element(id, added.get(id)), del);
       return box;
     }));
   };
 
-  const addImages = async (event) => {
-    const files = [...event.target.files];
-    event.target.value = '';
+  const addFiles = async (files) => {
+    const mine = session;
     busy = true;
     for (const file of files) {
       try {
         const url = await Images.compress(file);
         const id = Util.uid();
+        // Taslak kurtarılabilsin diye hemen yazılır; kaydedilmezse silinir
+        await Images.put([[id, url]]).catch(() => {});
+        if (mine !== session) return;
         added.set(id, url);
         images.push(id);
         showImages();
+        saveDraft();
       } catch {
         toast('Görsel açılamadı');
       }
     }
-    busy = false;
+    if (mine === session) busy = false;
   };
 
   let beforeConvert = null;
@@ -766,6 +772,7 @@ const Editor = (() => {
     if (result.text.length > Store.MAX_LYRICS) { toast('Sözler çok uzun, çevrilemedi'); return; }
     setUndo(box.value);
     box.value = result.text;
+    saveDraft();
     toast('Akorlar çevrildi, kontrol et');
   };
 
@@ -780,10 +787,56 @@ const Editor = (() => {
     setUndo(value.slice(0, a) + pasted + value.slice(b));
     box.value = value.slice(0, a) + result.text + value.slice(b);
     box.selectionStart = box.selectionEnd = a + result.text.length;
+    saveDraft();
     toast('Akorlar otomatik çevrildi');
   };
 
-  const open = (id, presetCategory) => {
+  const readDraft = () => { try { return JSON.parse(localStorage.getItem(DRAFT)); } catch { return null; } };
+  const clearDraft = () => { try { localStorage.removeItem(DRAFT); } catch { /* yok */ } };
+
+  const saveDraft = () => {
+    if (!$('songDialog').open || snapshot() === initial) return;
+    const draft = {
+      id: editing?.id || null,
+      values: Object.fromEntries(TEXT.map((n) => [n, field(n).value])),
+      cats: new FormData(form()).getAll('cat'),
+      images,
+    };
+    try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch { /* dolu */ }
+  };
+
+  const restore = () => {
+    const draft = readDraft();
+    if (!draft?.values) return false;
+    open(draft.id && Store.get(draft.id) ? draft.id : null);
+    TEXT.forEach((n) => { field(n).value = draft.values[n] ?? ''; });
+    $('formCats').querySelectorAll('input').forEach((box) => { box.checked = (draft.cats || []).includes(box.value); });
+    images = [...(draft.images || [])];
+    showImages();
+    showSpeed();
+    initial = '';
+    toast('Kaydedilmemiş şarkı geri getirildi');
+    return true;
+  };
+
+  // Açık forma dışarıdan gelen içeriği ekler, yazılanları ezmez
+  const append = (values) => {
+    ['title', 'key'].forEach((n) => { if (!field(n).value) field(n).value = values[n] || ''; });
+    if (values.lyrics) {
+      field('lyrics').value = [field('lyrics').value.trimEnd(), values.lyrics].filter(Boolean).join('\n\n').slice(0, Store.MAX_LYRICS);
+    }
+    saveDraft();
+  };
+
+  const addImages = (event) => {
+    const files = [...event.target.files];
+    event.target.value = '';
+    addFiles(files);
+  };
+
+  const open = (id, presetCategory, prefill) => {
+    session++;
+    busy = false;
     editing = id ? Store.get(id) : null;
     const song = editing || { scrollSpeed: 3, categories: presetCategory ? [presetCategory] : [] };
     form().reset();
@@ -808,9 +861,14 @@ const Editor = (() => {
     images = [...(editing?.images || [])];
     added = new Map();
     showImages();
-    initial = snapshot();
+    if (prefill) {
+      ['title', 'key', 'lyrics'].forEach((n) => { field(n).value = prefill[n] || ''; });
+    }
+    // Dışarıdan gelen içerik, onaysız kapanıp kaybolmasın
+    initial = prefill?.lyrics ? '' : snapshot();
     $('songDialog').showModal();
     $('songForm').querySelector('.dlg-body').scrollTop = 0;
+    saveDraft();
   };
 
   // Kaydedilmemiş değişiklik varsa onay iste
@@ -841,7 +899,7 @@ const Editor = (() => {
     const values = Object.fromEntries(['title', 'artist', 'key', 'rhythm', 'bpm', 'capo', 'notes', 'lyrics', 'scrollSpeed']
       .map((n) => [n, data.get(n)]));
     const saved = Store.upsert({ ...(editing || {}), ...values, categories, images });
-    Store.pruneImages();
+    clearDraft();
     $('songDialog').close();
     Library.render();
     Stage.refresh(saved.id);
@@ -870,13 +928,25 @@ const Editor = (() => {
     // Elle yazmaya başlayınca eski hale dönme kapanır (yeni yazılan kaybolmasın)
     field('lyrics').addEventListener('input', () => setUndo(null));
     const dialog = $('songDialog');
+    // Kaydet / vazgeç / sil: taslak ve kullanılmayan görseller temizlenir
+    dialog.addEventListener('close', () => {
+      if (dialog.open) return;
+      session++;
+      busy = false;
+      clearDraft();
+      Store.pruneImages();
+    });
+    form().addEventListener('input', saveDraft);
+    form().addEventListener('change', saveDraft);
+    document.addEventListener('visibilitychange', saveDraft);
+    window.addEventListener('pagehide', saveDraft);
     dialog.querySelectorAll('[data-close]').forEach((b) => {
       b.onclick = () => { if (canClose()) dialog.close(); };
     });
     dialog.addEventListener('cancel', (e) => { if (!canClose()) e.preventDefault(); });
   };
 
-  return { init, open };
+  return { init, open, addFiles, restore, append };
 })();
 
 /* ================= Scroller (otomatik kaydırma) ================= */

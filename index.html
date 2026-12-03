@@ -31,10 +31,15 @@
     </header>
     <main class="wrap">
       <a id="webSearch" class="btn web-search" target="_blank" rel="noopener noreferrer" hidden></a>
+      <button type="button" id="btnWebList" class="btn wide web-list" hidden>🔎 Sonuçları burada listele</button>
+      <ul id="webResults" class="results"></ul>
       <ul id="songList" class="song-list"></ul>
       <p id="emptyState" class="empty" hidden></p>
     </main>
-    <button type="button" id="btnNew" class="fab">+ Yeni Şarkı</button>
+    <div class="fabs">
+      <button type="button" id="btnPaste" class="fab alt">📋 Panodan Ekle</button>
+      <button type="button" id="btnNew" class="fab">+ Yeni Şarkı</button>
+    </div>
   </div>
 
   <!-- ============ SAHNE ============ -->
@@ -248,6 +253,8 @@
       <button type="button" id="btnImport" class="btn wide">İçe Aktar (.json)</button>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
       <p class="hint">Dosyayı WhatsApp'tan grup arkadaşlarına gönderebilirsin.</p>
+      <label>Arama anahtarı (Tavily)<input id="searchKey" type="password" autocomplete="off" spellcheck="false" placeholder="tvly-…"></label>
+      <p class="hint">Anahtar <a href="https://app.tavily.com" target="_blank" rel="noopener noreferrer">app.tavily.com</a> adresinden alınır; yalnızca bu telefonda saklanır.</p>
     </div>
   </dialog>
 
@@ -270,5 +277,6 @@
 
   <script src="app.js" defer></script>
   <script src="tools.js" defer></script>
+  <script src="web.js" defer></script>
 </body>
 </html>
