@@ -667,10 +667,10 @@ const Scroller = (() => {
     running = true;
     holdUntil = 0;
     touching = false;
+    onChange(true);
     sync();
     lastTime = performance.now();
     frame = requestAnimationFrame(tick);
-    onChange(true);
   };
 
   const stop = () => {
@@ -751,14 +751,16 @@ const Stage = (() => {
     const index = queue.indexOf(currentId);
 
     $('stTitle').textContent = song.title;
-    $('stKey').textContent = Music.transposeChord(song.key, steps);
-    $('stRhythm').textContent = song.rhythm;
+    const key = Music.transposeChord(song.key, steps);
+    $('stKey').textContent = key || (steps > 0 ? `+${steps}` : steps || 'Ton');
+    $('stStrip').textContent = [song.title, key, song.rhythm, '▾'].filter(Boolean).join(' · ');
     $('stSub').textContent = [
-      song.artist,
+      song.rhythm,
       song.bpm && `${song.bpm} BPM`,
       song.capo && `Capo ${song.capo}`,
       steps && `Transpoze ${steps > 0 ? '+' : ''}${steps}`,
       queue.length > 1 && `${index + 1}/${queue.length}`,
+      song.artist,
     ].filter(Boolean).join(' · ');
     $('stNotes').textContent = song.notes;
     $('stNotes').hidden = !song.notes;
@@ -783,6 +785,24 @@ const Stage = (() => {
     $('btnChords').setAttribute('aria-pressed', String(showChords));
   };
 
+  const POPS = [['btnFont', 'popFont'], ['btnMore', 'popMore']];
+
+  const showPop = (openId) => {
+    POPS.forEach(([button, pop]) => {
+      $(pop).hidden = pop !== openId;
+      $(button).setAttribute('aria-expanded', String(pop === openId));
+    });
+  };
+
+  // Menü gizlenip açılırken okunan satır yerinde kalsın
+  const setCompact = (compact) => {
+    const box = $('stScroll');
+    const before = box.getBoundingClientRect().top;
+    $('stageView').classList.toggle('compact', compact);
+    const delta = box.getBoundingClientRect().top - before;
+    if (delta) box.scrollTop += delta;
+  };
+
   const buildQueue = (id) => {
     let ids = Store.list(Library.category).map((s) => s.id);
     if (!ids.includes(id)) ids = Store.list('').map((s) => s.id);
@@ -792,6 +812,7 @@ const Stage = (() => {
   const load = (id) => {
     const song = Store.get(id);
     Scroller.stop();
+    showPop();
     currentId = id;
     Scroller.speed = song.scrollSpeed;
     $('speed').value = song.scrollSpeed;
@@ -939,12 +960,23 @@ const Stage = (() => {
     Scroller.init($('stScroll'), (playing) => {
       $('btnPlay').textContent = playing ? '⏸' : '▶';
       $('btnPlay').setAttribute('aria-label', playing ? 'Kaydırmayı durdur' : 'Kaydırmayı başlat');
+      showPop();
+      setCompact(playing);
     });
     initSection();
     $('btnBack').onclick = close;
     $('btnDown').onclick = () => transpose(-1);
     $('btnUp').onclick = () => transpose(1);
     $('btnSaveKey').onclick = saveKey;
+    $('stKey').onclick = () => { offsets.delete(currentId); render(); };
+    $('stStrip').onclick = () => setCompact(false);
+    POPS.forEach(([button, pop]) => {
+      $(button).onclick = () => showPop($(pop).hidden ? pop : undefined);
+    });
+    // Dışarı dokununca açılır kutular kapanır
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('.pop-wrap')) showPop();
+    });
     $('btnChords').onclick = () => {
       Store.settings.showChords = !Store.settings.showChords;
       Store.save();
@@ -952,7 +984,7 @@ const Stage = (() => {
     };
     $('btnFontDown').onclick = () => zoom(-1);
     $('btnFontUp').onclick = () => zoom(1);
-    $('btnEdit').onclick = () => { Scroller.stop(); Editor.open(currentId); };
+    $('btnEdit').onclick = () => { Scroller.stop(); showPop(); Editor.open(currentId); };
     $('btnPrev').onclick = () => step(-1);
     $('btnNext').onclick = () => step(1);
     $('btnPlay').onclick = () => Scroller.toggle();

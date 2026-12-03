@@ -39,27 +39,33 @@
     <header class="stage-top">
       <button type="button" id="btnBack" class="btn icon" aria-label="Geri">←</button>
       <div class="stage-info">
-        <div class="stage-line">
-          <h2 id="stTitle"></h2>
-          <span id="stKey" class="badge key"></span>
-          <span id="stRhythm" class="badge"></span>
-        </div>
+        <h2 id="stTitle"></h2>
         <div id="stSub" class="stage-sub"></div>
       </div>
+      <div class="pop-wrap">
+        <button type="button" id="btnMore" class="btn icon" aria-label="Diğer" aria-expanded="false">⋯</button>
+        <div id="popMore" class="pop" hidden>
+          <button type="button" id="btnEdit" class="btn">✎ Düzenle</button>
+        </div>
+      </div>
       <div class="stage-tools">
-        <div class="group">
-          <button type="button" id="btnDown" class="btn" title="Yarım ses pes">−1</button>
-          <button type="button" id="btnUp" class="btn" title="Yarım ses tiz">+1</button>
+        <div class="transpose">
+          <button type="button" id="btnDown" class="btn" aria-label="Yarım ses pes">−</button>
+          <button type="button" id="stKey" class="btn" title="Orijinal tona dön"></button>
+          <button type="button" id="btnUp" class="btn" aria-label="Yarım ses tiz">+</button>
+          <button type="button" id="btnSaveKey" class="btn accent" title="Tonu kaydet" aria-label="Tonu kaydet" hidden>✓</button>
         </div>
         <button type="button" id="btnChords" class="btn" aria-pressed="true">Akor</button>
-        <div class="group">
-          <button type="button" id="btnFontDown" class="btn">A−</button>
-          <button type="button" id="btnFontUp" class="btn">A+</button>
+        <div class="pop-wrap">
+          <button type="button" id="btnFont" class="btn" aria-label="Yazı boyutu" aria-expanded="false">Aa</button>
+          <div id="popFont" class="pop" hidden>
+            <button type="button" id="btnFontDown" class="btn">A−</button>
+            <button type="button" id="btnFontUp" class="btn">A+</button>
+          </div>
         </div>
-        <button type="button" id="btnEdit" class="btn icon" title="Düzenle" aria-label="Düzenle">✎</button>
-        <button type="button" id="btnSaveKey" class="btn accent" hidden>Tonu kaydet</button>
       </div>
     </header>
+    <button type="button" id="stStrip" class="stage-strip" aria-label="Üst menüyü göster"></button>
 
     <div id="stScroll" class="stage-scroll" tabindex="-1">
       <article class="sheet">

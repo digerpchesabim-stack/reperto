@@ -179,13 +179,51 @@ input[type="range"] { accent-color: var(--accent); width: 100%; min-height: 32px
   border-bottom: 1px solid var(--line);
 }
 .stage-info { flex: 1; min-width: 0; }
-.stage-line { display: flex; align-items: center; gap: 6px; }
-.stage-line h2 { font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-info h2 { font-size: 1.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-sub { color: var(--muted); font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stage-tools { display: flex; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap; }
-.stage-tools .group { display: flex; gap: 4px; }
-@media (max-width: 420px) { .stage-tools { gap: 6px; } .stage-tools .btn { padding: 0 8px; } }
-@media (min-width: 800px) { .stage-tools { width: auto; } }
+.stage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+@media (min-width: 800px) {
+  .stage-tools { width: auto; order: 1; }
+  .stage-top > .pop-wrap { order: 2; }
+}
+
+.transpose { display: flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.transpose .btn { border: 0; border-radius: 0; }
+.transpose #stKey { min-width: 60px; color: var(--accent); font-weight: 700; border-inline: 1px solid var(--line); }
+
+.pop-wrap { position: relative; }
+.pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px #000c;
+}
+
+/* Kaydırma sırasında üst menü yerine ince şerit */
+.stage-strip {
+  display: none;
+  width: 100%;
+  min-height: 32px;
+  padding: calc(4px + env(safe-area-inset-top)) 12px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.stage.compact .stage-top { display: none; }
+.stage.compact .stage-strip { display: block; }
 
 .stage-scroll {
   flex: 1;
