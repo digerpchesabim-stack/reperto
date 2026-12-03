@@ -90,6 +90,17 @@ input[type="range"] { accent-color: var(--accent); width: 100%; min-height: 32px
 .chip .chip-del { padding: 0 12px 0 4px; }
 .chip.add { border-style: dashed; color: var(--muted); }
 
+.web-search {
+  display: block;
+  margin-top: 12px;
+  line-height: 42px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  text-decoration: none;
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .song-list {
   list-style: none;
   margin: 12px 0 0;

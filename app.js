@@ -454,7 +454,17 @@ const Library = (() => {
     return li;
   };
 
+  const renderWebSearch = () => {
+    const text = $('search').value.trim();
+    const link = $('webSearch');
+    link.hidden = !text;
+    if (!text) return;
+    link.href = `https://www.google.com/search?q=${encodeURIComponent(text + ' akor')}`;
+    link.textContent = `🌐 İnternette ara: ${text}`;
+  };
+
   const renderList = () => {
+    renderWebSearch();
     const query = fold($('search').value).trim().replace(/\s+/g, ' ');
     const cards = [];
     Store.list(category).forEach((song) => {
