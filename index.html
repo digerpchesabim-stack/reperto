@@ -44,7 +44,8 @@
       </div>
       <div class="pop-wrap">
         <button type="button" id="btnMore" class="btn icon" aria-label="Diğer" aria-expanded="false">⋯</button>
-        <div id="popMore" class="pop" hidden>
+        <div id="popMore" class="pop column" hidden>
+          <button type="button" id="btnChordEdit" class="btn">♪ Akorları Düzenle</button>
           <button type="button" id="btnEdit" class="btn">✎ Düzenle</button>
         </div>
       </div>
@@ -74,6 +75,12 @@
         <div id="stLyrics" class="lyrics"></div>
       </article>
     </div>
+
+    <footer class="chord-bar">
+      <span>Akora ya da heceye dokun</span>
+      <button type="button" id="btnUndo" class="btn">↶ Geri al</button>
+      <button type="button" id="btnDone" class="btn accent">Bitti</button>
+    </footer>
 
     <footer class="stage-bottom">
       <button type="button" id="btnPrev" class="btn icon" aria-label="Önceki şarkı">⏮</button>
@@ -120,6 +127,10 @@
         <label>Sözler ve Akorlar
           <textarea name="lyrics" rows="12" spellcheck="false" placeholder="[Am]Akoru hecenin [G]önüne yaz&#10;[Nakarat]"></textarea>
         </label>
+        <div class="convert">
+          <button type="button" id="btnConvert" class="btn">Akorları çevir</button>
+          <button type="button" id="btnUndoConvert" class="btn" hidden>↶ Geri al</button>
+        </div>
         <label>Varsayılan kaydırma hızı: <b id="formSpeedVal"></b>
           <input name="scrollSpeed" type="range" min="1" max="10" step="1">
         </label>
@@ -150,6 +161,29 @@
       </div>
       <footer class="dlg-foot">
         <button type="button" id="btnSectionClear" class="btn danger">Kaldır</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn accent">Kaydet</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ============ AKOR ============ -->
+  <dialog id="chordDialog">
+    <form id="chordForm" method="dialog">
+      <header class="dlg-head">
+        <h3 id="chordTitle"></h3>
+        <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+      </header>
+      <div class="dlg-body">
+        <div id="chordQuick" class="quick"></div>
+        <label>Akor<input id="chordInput" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Am"></label>
+        <div id="chordTools" class="chord-tools">
+          <button type="button" id="btnChordLeft" class="btn">◀ Sola</button>
+          <button type="button" id="btnChordRight" class="btn">Sağa ▶</button>
+          <button type="button" id="btnChordDelete" class="btn danger">Sil</button>
+        </div>
+      </div>
+      <footer class="dlg-foot">
         <span class="spacer"></span>
         <button type="submit" class="btn accent">Kaydet</button>
       </footer>

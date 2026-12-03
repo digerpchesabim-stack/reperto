@@ -308,6 +308,31 @@ input[type="range"] { accent-color: var(--accent); width: 100%; min-height: 32px
 .stage-bottom output { min-width: 1.5em; text-align: center; font-weight: 700; }
 .btn.play { flex: none; width: 56px; padding: 0; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
+/* ---------- Akor düzenleme ---------- */
+.pop.column { flex-direction: column; }
+.chord-bar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--accent);
+}
+.chord-bar span { flex: 1; color: var(--muted); font-size: .8rem; }
+.chord-edit .stage-top, .chord-edit .stage-bottom { display: none; }
+.chord-edit .stage-top { display: flex; }
+.chord-edit .stage-tools, .chord-edit .stage-top .pop-wrap { display: none; }
+.chord-edit .chord-bar { display: flex; }
+.chord-edit .line { line-height: 1.6; }
+.chord-edit .ch { display: flex; gap: 4px; min-height: 2em; }
+.ed-chord, .ed-text, .ed-add { border: 0; background: none; padding: 0; cursor: pointer; white-space: pre; }
+.ed-chord { min-width: 1.7em; min-height: 2em; padding: 0 4px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); font-weight: 700; }
+.ed-text { min-height: 1.8em; border-bottom: 1px dotted var(--muted); }
+.ed-text:active { background: var(--surface-2); }
+.ed-add { min-width: 36px; min-height: 36px; margin-left: 8px; vertical-align: bottom; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); }
+.quick, .chord-tools, .convert { display: flex; flex-wrap: wrap; gap: 8px; }
+.chord-tools .btn, .convert .btn { flex: 1; }
+
 /* ---------- Modallar ---------- */
 dialog {
   width: min(640px, calc(100vw - 16px));

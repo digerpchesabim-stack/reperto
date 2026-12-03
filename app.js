@@ -1,6 +1,6 @@
 'use strict';
 /* Reperto — Faz 1
-   Modüller: Util · Music · Images · Store · Library · Editor · Stage · Scroller · WakeLock · Transfer */
+   Modüller: Util · Music · ChordSheet · ChordEditor · Images · Store · Library · Editor · Stage · Scroller · WakeLock · Transfer */
 
 /* ================= Util ================= */
 const Util = (() => {
@@ -155,6 +155,220 @@ const Music = (() => {
   return { isChord, transposeChord, transposeLyrics, plainText, parseSection, setSectionNote, renderLyrics };
 })();
 
+/* ================= ChordSheet (akoru üst satırda olan metni çevirir) ================= */
+const ChordSheet = (() => {
+  const FILLER = /^(\||-|–|\/|\(?[x×]\d+\)?)$/i;
+  const JUNK = /bedava-sitem|ücretsiz kayıt ol/i;
+
+  const HEADING = /^(intro|giriş|kıta|nakarat|köprü|solo|ara|final|outro|verse|chorus|bridge)(\s*[\d:().×x-]*)$/;
+  const TAB = /-{3,}|\|.*-{2,}/;
+
+  const expandTabs = (line) => {
+    let out = '';
+    for (const c of line) out += c === '\t' ? ' '.repeat(8 - (out.length % 8)) : c;
+    return out;
+  };
+
+  const isChordLine = (line) => {
+    const tokens = line.trim().split(/\s+/).filter(Boolean);
+    // "E E E" gibi ünlemler akor sayılmaz
+    if (/^([A-G])( \1)+$/.test(line.trim())) return false;
+    return tokens.some(Music.isChord) && tokens.every((t) => Music.isChord(t) || FILLER.test(t));
+  };
+
+  const chordsOf = (line) => [...line.matchAll(/\S+/g)]
+    .map((m) => ({ col: m.index, chord: Music.isChord(m[0]), text: Music.isChord(m[0]) ? `[${m[0]}]` : m[0] }));
+
+  const isLyric = (line) => {
+    const text = (line || '').trim();
+    return text !== '' && !isChordLine(text) && !/\[[^\]]*\]/.test(text) && !text.endsWith(':')
+      && !TAB.test(text) && !HEADING.test(text.toLocaleLowerCase('tr'));
+  };
+
+  const mergePair = (chordLine, lyric) => {
+    const text = lyric.trimEnd();
+    const start = text.length - text.trimStart().length;
+    let out = '';
+    let done = 0;
+    const tail = [];
+    chordsOf(chordLine).forEach(({ col, text: chord, chord: real }) => {
+      if (!real) { tail.push(chord); return; } // "|", "x2" sözün içine girmez
+      let at = Math.max(col, start, done);
+      while (at < text.length && /\s/.test(text[at])) at++;
+      if (at >= text.length) { tail.push(chord); return; }
+      out += text.slice(done, at) + chord;
+      done = at;
+    });
+    out += text.slice(done);
+    return [out.trim(), ...tail].join(' ');
+  };
+
+  // count: çevrilen akor satırı sayısı (0 ise metin aynen döner)
+  const convert = (input) => {
+    const lines = input.replace(/\r/g, '').replace(/ /g, ' ').split('\n').map(expandTabs);
+    if (!lines.some(isChordLine)) return { text: input, count: 0 };
+
+    // Her satırın arasında boş satır olan (çift aralıklı) kopyalar
+    const filled = lines.map((l, i) => (l.trim() ? i : -1)).filter((i) => i >= 0);
+    const gaps = filled.slice(1).filter((n, i) => n - filled[i] > 1).length;
+    const spaced = gaps >= 3 && gaps >= (filled.length - 1) * 0.8;
+
+    const out = [];
+    let blanks = 0;
+    let count = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (JUNK.test(line)) continue;
+      if (!line.trim()) { blanks++; continue; }
+      if (out.length && blanks >= (spaced ? 2 : 1)) out.push('');
+      blanks = 0;
+      if (!isChordLine(line)) { out.push(line.trimEnd()); continue; }
+      count++;
+      let next = i + 1;
+      if (spaced && !(lines[next] || '').trim()) next++;
+      if (isLyric(lines[next]) && !JUNK.test(lines[next])) {
+        out.push(mergePair(line, lines[next]));
+        i = next;
+      } else {
+        out.push(chordsOf(line).map((c) => c.text).join(' '));
+      }
+    }
+    return { text: out.join('\n'), count };
+  };
+
+  return { convert };
+})();
+
+/* ================= ChordEditor (dokunarak akor düzenleme) ================= */
+const ChordEditor = (() => {
+  const { el } = Util;
+  const VOWEL = /[aeıioöuüâîûAEIİOÖUÜÂÎÛ]/;
+  const LETTER = /\p{L}/u;
+
+  const split = (lyrics) => lyrics.replace(/\r/g, '').split('\n');
+
+  // Satır -> düz metin + akor konumları
+  const parse = (raw) => {
+    let text = '';
+    const chords = [];
+    raw.split(/(\[[^\[\]]*\])/).forEach((part) => {
+      const m = part.match(/^\[([^\[\]]*)\]$/);
+      if (m && Music.isChord(m[1])) chords.push({ pos: text.length, chord: m[1].trim() });
+      else text += part;
+    });
+    return { text, chords };
+  };
+
+  const serialize = ({ text, chords }) => {
+    let out = '';
+    let done = 0;
+    [...chords].sort((a, b) => a.pos - b.pos).forEach(({ pos, chord }) => {
+      out += text.slice(done, pos) + `[${chord}]`;
+      done = pos;
+    });
+    return out + text.slice(done);
+  };
+
+  const brackets = (text) => [...text.matchAll(/\[[^\[\]]*\]/g)].map((m) => [m.index, m.index + m[0].length]);
+
+  // Akoru bir harf kaydırır; parantezli notun üstünden atlar
+  const step = (text, pos, dir) => {
+    const next = Util.clamp(pos + dir, 0, text.length);
+    const inside = brackets(text).find(([from, to]) => next > from && next < to);
+    return inside ? inside[dir > 0 ? 1 : 0] : next;
+  };
+
+  // Türkçe hece başlangıçları
+  const syllables = (text) => {
+    const starts = new Set([0]);
+    for (const m of text.matchAll(/\S+/g)) {
+      starts.add(m.index);
+      starts.add(m.index + m[0].length);
+      let seen = false;
+      for (let i = 0; i < m[0].length; i++) {
+        if (!VOWEL.test(m[0][i])) continue;
+        const prev = m[0][i - 1];
+        if (seen) starts.add(m.index + (prev && LETTER.test(prev) && !VOWEL.test(prev) ? i - 1 : i));
+        seen = true;
+      }
+    }
+    return starts;
+  };
+
+  const button = (className, label, line, data) => {
+    const node = el('button', className, label);
+    node.type = 'button';
+    Object.assign(node.dataset, { line, ...data });
+    return node;
+  };
+
+  const renderLine = (raw, index) => {
+    const row = el('div', 'line');
+    const { text, chords } = parse(raw);
+    const cuts = syllables(text);
+    chords.forEach((c) => cuts.add(c.pos));
+    for (let i = 1; i < text.length; i++) {
+      if (/\s/.test(text[i]) !== /\s/.test(text[i - 1])) cuts.add(i);
+    }
+    brackets(text).forEach(([from, to]) => {
+      cuts.add(from);
+      cuts.add(to);
+      cuts.forEach((p) => { if (p > from && p < to) cuts.delete(p); });
+    });
+    const points = [...cuts].filter((p) => p < text.length).sort((a, b) => a - b);
+    let word = null;
+
+    const segment = (pos, piece) => {
+      const seg = el('span', 'seg');
+      const top = el('span', 'ch');
+      chords.forEach((c, n) => {
+        if (c.pos === pos) top.append(button('ed-chord', c.chord, index, { chord: n }));
+      });
+      seg.append(top);
+      if (piece !== null) seg.append(button('ed-text', piece, index, { pos }));
+      return seg;
+    };
+
+    points.forEach((pos, n) => {
+      const piece = text.slice(pos, points[n + 1] ?? text.length);
+      const space = /^\s+$/.test(piece);
+      if (space) {
+        word = null;
+        if (chords.some((c) => c.pos === pos)) row.append(segment(pos, ' '));
+        row.append(' ');
+        return;
+      }
+      if (!word) { word = el('span', 'word'); row.append(word); }
+      word.append(segment(pos, piece));
+    });
+    if (chords.some((c) => c.pos >= text.length)) row.append(segment(text.length, null));
+    row.append(button('ed-add', '+', index, { pos: text.length }));
+    return row;
+  };
+
+  const render = (container, lyrics) => {
+    container.replaceChildren(...split(lyrics).map((raw, index) => {
+      const section = Music.parseSection(raw);
+      if (section) return el('div', 'line section', [section.label, section.note].filter(Boolean).join(' · '));
+      return renderLine(raw, index);
+    }));
+  };
+
+  // Bir satırı değiştirip yeni sözleri döndürür
+  const change = (lyrics, index, edit) => {
+    const lines = split(lyrics);
+    const model = parse(lines[index]);
+    edit(model);
+    lines[index] = serialize(model);
+    return lines.join('\n');
+  };
+
+  const chordAt = (lyrics, line, n) => parse(split(lyrics)[line]).chords[n];
+  const used = (lyrics) => [...new Set(split(lyrics).flatMap((l) => parse(l).chords.map((c) => c.chord)))];
+
+  return { render, change, chordAt, used, step };
+})();
+
 /* ================= Images (IndexedDB) ================= */
 const Images = (() => {
   const STORE = 'images';
@@ -224,6 +438,7 @@ const Images = (() => {
 /* ================= Store (localStorage) ================= */
 const Store = (() => {
   const KEY = 'reperto_v1';
+  const MAX_LYRICS = 20000;
   const { uid, clamp, fold, toast } = Util;
   let data;
 
@@ -245,7 +460,7 @@ const Store = (() => {
     capo: int(s.capo, 0, 12, 0),
     notes: str(s.notes, 500),
     categories: unique(Array.isArray(s.categories) ? s.categories : []),
-    lyrics: typeof s.lyrics === 'string' ? s.lyrics.slice(0, 20000) : '',
+    lyrics: typeof s.lyrics === 'string' ? s.lyrics.slice(0, MAX_LYRICS) : '',
     images: unique(Array.isArray(s.images) ? s.images : []),
     scrollSpeed: int(s.scrollSpeed, 1, 10, 3),
     updatedAt: Number(s.updatedAt) || 0,
@@ -381,7 +596,7 @@ const Store = (() => {
   };
 
   return {
-    KEY, load, save, get, pruneImages, list, upsert, remove, addCategory, removeCategory, merge, replace, parseData,
+    KEY, MAX_LYRICS, load, save, get, pruneImages, list, upsert, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get settings() { return data.settings; },
     get snapshot() { return data; },
@@ -533,6 +748,37 @@ const Editor = (() => {
     busy = false;
   };
 
+  let beforeConvert = null;
+
+  const setUndo = (value) => {
+    beforeConvert = value;
+    $('btnUndoConvert').hidden = value === null;
+  };
+
+  const convertAll = () => {
+    const box = field('lyrics');
+    const result = ChordSheet.convert(box.value);
+    if (!result.count) { toast('Çevrilecek akor satırı bulunamadı'); return; }
+    if (result.text.length > Store.MAX_LYRICS) { toast('Sözler çok uzun, çevrilemedi'); return; }
+    setUndo(box.value);
+    box.value = result.text;
+    toast('Akorlar çevrildi, kontrol et');
+  };
+
+  const onPaste = (event) => {
+    const pasted = event.clipboardData?.getData('text/plain') || '';
+    const result = ChordSheet.convert(pasted);
+    if (!result.count || !pasted.trim().includes('\n')) return;
+    const box = field('lyrics');
+    const { value, selectionStart: a, selectionEnd: b } = box;
+    if (value.length - (b - a) + result.text.length > Store.MAX_LYRICS) return;
+    event.preventDefault();
+    setUndo(value.slice(0, a) + pasted + value.slice(b));
+    box.value = value.slice(0, a) + result.text + value.slice(b);
+    box.selectionStart = box.selectionEnd = a + result.text.length;
+    toast('Akorlar otomatik çevrildi');
+  };
+
   const open = (id, presetCategory) => {
     editing = id ? Store.get(id) : null;
     const song = editing || { scrollSpeed: 3, categories: presetCategory ? [presetCategory] : [] };
@@ -554,6 +800,7 @@ const Editor = (() => {
       return label;
     }));
     showSpeed();
+    setUndo(null);
     images = [...(editing?.images || [])];
     added = new Map();
     showImages();
@@ -613,6 +860,11 @@ const Editor = (() => {
     $('btnDelete').onclick = removeSong;
     $('btnAddImage').onclick = () => $('imageFile').click();
     $('imageFile').onchange = addImages;
+    $('btnConvert').onclick = convertAll;
+    $('btnUndoConvert').onclick = () => { field('lyrics').value = beforeConvert; setUndo(null); };
+    field('lyrics').addEventListener('paste', onPaste);
+    // Elle yazmaya başlayınca eski hale dönme kapanır (yeni yazılan kaybolmasın)
+    field('lyrics').addEventListener('input', () => setUndo(null));
     const dialog = $('songDialog');
     dialog.querySelectorAll('[data-close]').forEach((b) => {
       b.onclick = () => { if (canClose()) dialog.close(); };
@@ -741,6 +993,9 @@ const Stage = (() => {
   const offsets = new Map(); // şarkı id -> geçici transpoze
   let currentId = null;
   let queue = [];
+  let editingChords = false;
+  let undoStack = [];  // geri alma yığını
+  let target = null;  // { line, pos } ya da { line, chord }
 
   const isOpen = () => currentId !== null;
   const offset = () => offsets.get(currentId) || 0;
@@ -764,7 +1019,8 @@ const Stage = (() => {
     ].filter(Boolean).join(' · ');
     $('stNotes').textContent = song.notes;
     $('stNotes').hidden = !song.notes;
-    Music.renderLyrics($('stLyrics'), song.lyrics, steps);
+    if (editingChords) ChordEditor.render($('stLyrics'), song.lyrics);
+    else Music.renderLyrics($('stLyrics'), song.lyrics, steps);
     // Görseller yalnızca değişince yeniden çizilir (kaydırma yeri bozulmasın)
     const box = $('stImages');
     if (box.dataset.ids !== song.images.join()) {
@@ -781,7 +1037,7 @@ const Stage = (() => {
   const applySettings = () => {
     const { fontSize, showChords } = Store.settings;
     document.documentElement.style.setProperty('--lyric-size', fontSize + 'px');
-    $('stLyrics').classList.toggle('hide-chords', !showChords);
+    $('stLyrics').classList.toggle('hide-chords', !showChords && !editingChords);
     $('btnChords').setAttribute('aria-pressed', String(showChords));
   };
 
@@ -803,6 +1059,106 @@ const Stage = (() => {
     if (delta) box.scrollTop += delta;
   };
 
+  /* ---- Akor düzenleme ---- */
+  const setEditing = (on) => {
+    editingChords = on;
+    undoStack = [];
+    $('stageView').classList.toggle('chord-edit', on);
+    $('btnUndo').disabled = true;
+    if ($('chordDialog').open) $('chordDialog').close();
+  };
+
+  const startChordEdit = () => {
+    Scroller.stop();
+    showPop();
+    offsets.delete(currentId); // düzenleme orijinal tonda yapılır
+    setEditing(true);
+    render();
+    toast('Akora ya da heceye dokun');
+  };
+
+  const finishChordEdit = () => { setEditing(false); render(); };
+
+  const writeLyrics = (lyrics) => {
+    Store.upsert({ ...Store.get(currentId), lyrics });
+    render();
+  };
+
+  const applyEdit = (edit) => {
+    const before = Store.get(currentId).lyrics;
+    const after = ChordEditor.change(before, target.line, edit);
+    if (after === before) return;
+    if (after.length > Store.MAX_LYRICS) { toast('Sözler çok uzun, değişiklik yapılamadı'); return; }
+    undoStack.push(before);
+    $('btnUndo').disabled = false;
+    writeLyrics(after);
+  };
+
+  const undo = () => {
+    if (!undoStack.length) return;
+    writeLyrics(undoStack.pop());
+    $('btnUndo').disabled = !undoStack.length;
+  };
+
+  const setChord = (value) => {
+    const chord = value.trim().replace(/^\[|\]$/g, '');
+    const name = chord.charAt(0).toUpperCase() + chord.slice(1);
+    if (!Music.isChord(name)) { toast('Geçerli bir akor yaz (örn. Am, F#m, G7)'); return; }
+    applyEdit((line) => {
+      if (target.chord !== undefined) line.chords[target.chord].chord = name;
+      else line.chords.push({ pos: target.pos, chord: name });
+    });
+    $('chordDialog').close();
+  };
+
+  const moveChord = (dir) => {
+    let index = target.chord;
+    applyEdit((line) => {
+      const item = line.chords[index];
+      item.pos = ChordEditor.step(line.text, item.pos, dir);
+      line.chords.sort((a, b) => a.pos - b.pos);
+      index = line.chords.indexOf(item);
+    });
+    target.chord = index;
+  };
+
+  const openChord = (next) => {
+    target = next;
+    const { lyrics } = Store.get(currentId);
+    const current = next.chord !== undefined ? ChordEditor.chordAt(lyrics, next.line, next.chord) : null;
+    $('chordTitle').textContent = current ? `Akor: ${current.chord}` : 'Akor Ekle';
+    $('chordInput').value = current ? current.chord : '';
+    $('chordTools').hidden = !current;
+    $('chordQuick').replaceChildren(...ChordEditor.used(lyrics).map((name) => {
+      const b = Util.el('button', 'btn', name);
+      b.type = 'button';
+      b.onclick = () => setChord(name);
+      return b;
+    }));
+    $('chordDialog').showModal();
+  };
+
+  const initChordEdit = () => {
+    const dialog = $('chordDialog');
+    $('btnChordEdit').onclick = startChordEdit;
+    $('btnUndo').onclick = undo;
+    $('btnDone').onclick = finishChordEdit;
+    $('stLyrics').addEventListener('click', (e) => {
+      const hit = editingChords && e.target.closest('button[data-line]');
+      if (!hit) return;
+      const { line, pos, chord } = hit.dataset;
+      openChord(chord !== undefined ? { line: +line, chord: +chord } : { line: +line, pos: +pos });
+    });
+    dialog.querySelector('[data-close]').onclick = () => dialog.close();
+    $('chordForm').addEventListener('submit', (e) => { e.preventDefault(); setChord($('chordInput').value); });
+    $('btnChordLeft').onclick = () => moveChord(-1);
+    $('btnChordRight').onclick = () => moveChord(1);
+    $('btnChordDelete').onclick = () => {
+      applyEdit((line) => line.chords.splice(target.chord, 1));
+      dialog.close();
+    };
+  };
+
   const buildQueue = (id) => {
     let ids = Store.list(Library.category).map((s) => s.id);
     if (!ids.includes(id)) ids = Store.list('').map((s) => s.id);
@@ -813,6 +1169,7 @@ const Stage = (() => {
     const song = Store.get(id);
     Scroller.stop();
     showPop();
+    setEditing(false);
     currentId = id;
     Scroller.speed = song.scrollSpeed;
     $('speed').value = song.scrollSpeed;
@@ -835,6 +1192,7 @@ const Stage = (() => {
   const hide = () => {
     if (!isOpen()) return;
     Scroller.stop();
+    setEditing(false);
     WakeLock.off();
     currentId = null;
     $('stageView').hidden = true;
@@ -868,6 +1226,9 @@ const Stage = (() => {
     if (!Store.get(currentId)) { close(); return; }
     if (changedId === currentId) offsets.delete(currentId);
     queue = buildQueue(currentId);
+    ['chordDialog', 'sectionDialog'].forEach((id) => { if ($(id).open) $(id).close(); });
+    undoStack = [];
+    $('btnUndo').disabled = true;
     const song = Store.get(currentId);
     Scroller.speed = song.scrollSpeed;
     $('speed').value = song.scrollSpeed;
@@ -931,6 +1292,7 @@ const Stage = (() => {
     const dialog = $('sectionDialog');
     $('stLyrics').addEventListener('click', (e) => {
       const btn = e.target.closest('.section-btn');
+      if (editingChords) return;
       if (btn) openSection(Number(btn.dataset.line));
     });
     dialog.querySelectorAll('[data-repeat]').forEach((b) => {
@@ -950,6 +1312,7 @@ const Stage = (() => {
   const onKey = (e) => {
     if (!isOpen() || document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.matches('input, textarea')) return;
+    if (editingChords) { if (e.key === 'Escape') finishChordEdit(); return; }
     if (e.code === 'Space') { e.preventDefault(); Scroller.toggle(); }
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === 'ArrowRight') step(1);
@@ -964,6 +1327,7 @@ const Stage = (() => {
       setCompact(playing);
     });
     initSection();
+    initChordEdit();
     $('btnBack').onclick = close;
     $('btnDown').onclick = () => transpose(-1);
     $('btnUp').onclick = () => transpose(1);
