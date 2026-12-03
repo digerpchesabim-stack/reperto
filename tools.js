@@ -1,5 +1,5 @@
 'use strict';
-/* Reperto — Metronom ve Tuner
+/* Repertone — Metronom ve Tuner
    Modüller: Audio · Metronome · Tone · Tuner · Tools (pencere) */
 
 const AudioEngine = (() => {

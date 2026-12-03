@@ -1,5 +1,5 @@
 'use strict';
-/* Reperto — Faz 1
+/* Repertone — Faz 1
    Modüller: Util · Music · ChordSheet · ChordEditor · Images · Store · Library · Editor · Stage · Scroller · WakeLock · Transfer */
 
 // Metronom/tuner ayrı dosyada; yüklenemezse sessizce atlanır
@@ -471,7 +471,7 @@ const Store = (() => {
   });
 
   const parseData = (raw) => {
-    if (!raw || !Array.isArray(raw.songs)) throw new Error('Geçersiz Reperto verisi');
+    if (!raw || !Array.isArray(raw.songs)) throw new Error('Geçersiz Repertone verisi');
     const songs = raw.songs.filter((s) => s && typeof s === 'object').map(normalize);
     const categories = unique([
       ...(Array.isArray(raw.categories) ? raw.categories : []),
@@ -1406,7 +1406,7 @@ const Transfer = (() => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `reperto-${new Date().toLocaleDateString('sv')}.json`;
+    link.download = `repertone-${new Date().toLocaleDateString('sv')}.json`;
     document.body.append(link);
     link.click();
     link.remove();
@@ -1422,7 +1422,7 @@ const Transfer = (() => {
       incoming = Store.parseData(raw);
       pictures = Object.entries(raw.images || {}).filter(([, url]) => typeof url === 'string');
     } catch {
-      toast('Geçerli bir Reperto dosyası değil');
+      toast('Geçerli bir Repertone dosyası değil');
       return;
     }
     $('menuDialog').close();
