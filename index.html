@@ -225,7 +225,13 @@
         <p id="tunerInfo" class="hint"></p>
       </div>
       <button type="button" id="btnMic" class="btn wide accent">🎤 Mikrofonu Aç</button>
-      <p class="hint">Nota sesi (La = 440 Hz). Açıp kapatmak için dokun.</p>
+      <label>Karar sesi<select id="voice"></select></label>
+      <div id="octaves" class="tabs">
+        <button type="button" class="btn" data-octave="-1">Pes</button>
+        <button type="button" class="btn" data-octave="0">Orta</button>
+        <button type="button" class="btn" data-octave="1">Tiz</button>
+      </div>
+      <p class="hint">Notaya dokun: açılır / kapanır (La = 440 Hz).</p>
       <div id="notes" class="notes"></div>
       <button type="button" id="btnToneOff" class="btn wide">■ Nota Sesini Kapat</button>
     </div>

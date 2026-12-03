@@ -350,6 +350,8 @@ input[type="range"] { accent-color: var(--accent); width: 100%; min-height: 32px
 .tools-fab:not(.running) { opacity: .85; }
 .chord-edit .tools-fab { display: none; }
 .tabs { display: flex; gap: 6px; }
+#octaves .btn { flex: 1; }
+#octaves [aria-pressed="true"] { color: var(--accent); }
 .tabs [aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .bpm-row { display: flex; align-items: center; justify-content: space-between; text-align: center; }
 .bpm-row .btn { width: 64px; height: 64px; font-size: 1.6rem; }

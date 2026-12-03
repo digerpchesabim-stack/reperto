@@ -112,40 +112,169 @@ const Metronome = (() => {
   };
 })();
 
-/* ================= Tone (referans nota sesi) ================= */
+/* ================= Tone (karar sesi) ================= */
 const Tone = (() => {
-  let osc = null;
-  let gain = null;
+  // Sesler kayıt değil, benzetimdir (internetsiz çalışsın diye üretilir)
+  const osc = (ctx, out, type, freq, level, detune = 0) => {
+    const node = ctx.createOscillator();
+    const gain = ctx.createGain();
+    node.type = type;
+    node.frequency.value = freq;
+    node.detune.value = detune;
+    gain.gain.value = level;
+    node.connect(gain).connect(out);
+    node.start();
+    return { node, gain };
+  };
+
+  const vibrato = (ctx, targets, cents) => {
+    const lfo = ctx.createOscillator();
+    const depth = ctx.createGain();
+    lfo.frequency.value = 5;
+    depth.gain.value = cents;
+    lfo.connect(depth);
+    targets.forEach((t) => depth.connect(t.node.detune));
+    lfo.start();
+    return lfo;
+  };
+
+  const filter = (ctx, out, type, freq) => {
+    const node = ctx.createBiquadFilter();
+    node.type = type;
+    node.frequency.value = freq;
+    node.connect(out);
+    return node;
+  };
+
+  // Tel benzetimi (Karplus-Strong); playbackRate perdeyi tam ayarlar
+  const pluckBuffer = (ctx, freq) => {
+    const rate = ctx.sampleRate;
+    const period = Math.floor(rate / freq);
+    const buffer = ctx.createBuffer(1, rate * 3, rate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < period; i++) data[i] = Math.random() * 2 - 1;
+    for (let i = period; i < data.length; i++) {
+      data[i] = 0.498 * (data[i - period] + data[i - period + 1 - (i === period ? 1 : 0)]);
+    }
+    return { buffer, playbackRate: (freq * (period - 0.5)) / rate };
+  };
+
+  // Her ses çaldığı kaynakları döndürür; every: sönen sesi yeniden vurma süresi (sn)
+  const VOICES = {
+    duz: { name: 'Düz ton', play: (ctx, out, f) => [osc(ctx, out, 'triangle', f, 0.6).node] },
+    piyano: {
+      name: 'Piyano',
+      every: 3,
+      play: (ctx, out, f) => [0.5, 0.22, 0.11, 0.06, 0.03].map((level, i) => {
+        const part = osc(ctx, out, 'sine', f * (i + 1), 0);
+        const now = ctx.currentTime;
+        part.gain.gain.setValueAtTime(0, now);
+        part.gain.gain.linearRampToValueAtTime(level, now + 0.008);
+        part.gain.gain.setTargetAtTime(0, now + 0.008, 1.1 / (1 + i * 0.7));
+        part.node.stop(now + 3.2);
+        return part.node;
+      }),
+    },
+    org: {
+      name: 'Org',
+      play: (ctx, out, f) => [[1, 0.35], [2, 0.18], [3, 0.1], [4, 0.08], [6, 0.04]]
+        .map(([n, level]) => osc(ctx, out, 'sine', f * n, level).node),
+    },
+    baglama: {
+      name: 'Bağlama / telli',
+      every: 2.5,
+      play: (ctx, out, f) => {
+        const source = ctx.createBufferSource();
+        const { buffer, playbackRate } = pluckBuffer(ctx, f);
+        source.buffer = buffer;
+        source.playbackRate.value = playbackRate;
+        source.connect(out);
+        source.start();
+        return [source];
+      },
+    },
+    ney: {
+      name: 'Ney / flüt',
+      play: (ctx, out, f) => {
+        const parts = [[1, 0.55], [2, 0.1], [3, 0.05]].map(([n, level]) => osc(ctx, out, 'sine', f * n, level));
+        // Nefes hışırtısı
+        const buffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.12;
+        const breath = ctx.createBufferSource();
+        breath.buffer = buffer;
+        breath.loop = true;
+        const band = filter(ctx, out, 'bandpass', f * 2);
+        breath.connect(band);
+        breath.start();
+        return [...parts.map((p) => p.node), breath, vibrato(ctx, parts, 6)];
+      },
+    },
+    yayli: {
+      name: 'Yaylı',
+      play: (ctx, out, f) => {
+        const soft = filter(ctx, out, 'lowpass', Math.min(f * 6, 5000));
+        const parts = [-4, 4].map((cents) => osc(ctx, soft, 'sawtooth', f, 0.2, cents));
+        return [...parts.map((p) => p.node), vibrato(ctx, parts, 5)];
+      },
+    },
+  };
+
+  const frequency = (note, octave) => 440 * 2 ** ((note - 9) / 12 + octave);
+
+  let voice = 'duz';
+  let octave = 0; // -1 pes, 0 orta, 1 tiz
   let current = -1;
+  let master = null;
+  let sources = [];
+  let timer = 0;
 
   const stop = () => {
-    if (!osc) return;
+    if (!master) return;
+    clearInterval(timer);
     const ctx = AudioEngine();
-    gain.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
-    osc.stop(ctx.currentTime + 0.2);
-    osc = null;
+    const old = { master, sources };
+    master.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+    setTimeout(() => {
+      old.sources.forEach((s) => { try { s.stop(); } catch { /* zaten durmuş */ } });
+      old.master.disconnect();
+    }, 200);
+    master = null;
+    sources = [];
     current = -1;
   };
 
-  // note: 0 = Do (C4) ... 11 = Si
-  const toggle = (note) => {
-    const same = note === current;
+  const start = (note) => {
     stop();
-    if (same) return -1;
     const ctx = AudioEngine();
-    osc = ctx.createOscillator();
-    gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.value = 440 * 2 ** ((note - 9) / 12);
-    gain.gain.value = 0;
-    gain.gain.setTargetAtTime(0.6, ctx.currentTime, 0.03);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
+    const { play, every } = VOICES[voice];
+    master = ctx.createGain();
+    const attack = voice === 'yayli' || voice === 'ney' ? 0.12 : 0.01;
+    master.gain.value = 0;
+    master.gain.setTargetAtTime(0.7, ctx.currentTime, attack);
+    master.connect(ctx.destination);
+    const strike = () => { sources = play(ctx, master, frequency(note, octave)); };
+    strike();
+    if (every) timer = setInterval(strike, every * 1000);
     current = note;
-    return note;
   };
 
-  return { toggle, stop, get playing() { return current >= 0; } };
+  // note: 0 = Do ... 11 = Si
+  const toggle = (note) => {
+    if (note === current) stop(); else start(note);
+    return current;
+  };
+
+  const restart = () => { if (current >= 0) start(current); };
+
+  return {
+    VOICES, toggle, stop, frequency,
+    get playing() { return current >= 0; },
+    get voice() { return voice; },
+    set voice(v) { if (VOICES[v] && v !== voice) { voice = v; restart(); } },
+    get octave() { return octave; },
+    set octave(v) { if ([-1, 0, 1].includes(v) && v !== octave) { octave = v; restart(); } },
+  };
 })();
 
 /* ================= Tuner (mikrofon) ================= */
@@ -237,6 +366,31 @@ const Tools = (() => {
   let songId = null;
   let loaded = ''; // şarkı açılınca seçilen düzen
   let taps = [];
+
+  const PREF = 'reperto_tone';
+
+  const showOctave = () => {
+    $('octaves').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.octave) === Tone.octave)));
+  };
+
+  const savePref = () => {
+    try { localStorage.setItem(PREF, JSON.stringify({ voice: Tone.voice, octave: Tone.octave })); } catch { /* yok */ }
+  };
+
+  const initTone = () => {
+    $('voice').replaceChildren(...Object.entries(Tone.VOICES).map(([id, v]) => new Option(v.name, id)));
+    try {
+      const pref = JSON.parse(localStorage.getItem(PREF)) || {};
+      Tone.voice = pref.voice;
+      Tone.octave = pref.octave;
+    } catch { /* varsayılan kalır */ }
+    $('voice').value = Tone.voice;
+    $('voice').onchange = (e) => { Tone.voice = e.target.value; savePref(); };
+    $('octaves').querySelectorAll('button').forEach((b) => {
+      b.onclick = () => { Tone.octave = Number(b.dataset.octave); showOctave(); savePref(); };
+    });
+    showOctave();
+  };
 
   const showRunning = () => {
     const active = Metronome.running || Tone.playing;
@@ -359,6 +513,7 @@ const Tools = (() => {
       };
       return b;
     }));
+    initTone();
     Metronome.onBeat = onBeat;
     document.querySelectorAll('.tools-open').forEach((b) => { b.onclick = open; });
     $('btnMetro').onclick = () => { Metronome.toggle(); showMetronome(); };
