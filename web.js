@@ -38,8 +38,8 @@ const WebResults = (() => {
     if (!text) return;
     const key = getKey();
     if (!key) {
-      toast('Önce arama anahtarını gir');
       $('menuDialog').showModal();
+      toast('Önce arama anahtarını gir');
       $('searchKey').focus();
       return;
     }

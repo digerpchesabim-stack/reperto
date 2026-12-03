@@ -1,18 +1,48 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" data-theme="akustik-kafe">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1012">
-  <meta name="color-scheme" content="dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#181310">
+  <meta name="color-scheme" content="dark light">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Repertone</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Açılışta yanlış tema yanıp sönmesin
+    try {
+      var s = (JSON.parse(localStorage.getItem('reperto_v1')) || {}).settings || {};
+      document.documentElement.dataset.theme = s.theme || 'akustik-kafe';
+    } catch (e) {}
+  </script>
 </head>
 <body>
+  <svg xmlns="http://www.w3.org/2000/svg" hidden>
+    <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-metro" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l4 18H5L9 3ZM12 15l6-9M7 16h10"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4ZM13 7l4 4"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l13 8-13 8V4Z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14M16 5v14" stroke-width="3.5"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14M19 5l-10 7 10 7V5Z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14M5 5l10 7-10 7V5Z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h11l4 4v14H4V3h1ZM8 3v5h7V3M8 21v-7h8v7"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6v17h12V4h-3M9 3h6v4H9V3Z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 21h16"/></symbol>
+  </svg>
 
   <!-- ============ KÜTÜPHANE ============ -->
   <div id="libraryView">
@@ -21,8 +51,8 @@
         <div class="lib-title">
           <h1>Repertone</h1>
           <span class="head-actions">
-          <button type="button" class="btn icon tools-open" aria-label="Metronom ve tuner">♩</button>
-          <button type="button" id="btnMenu" class="btn icon" aria-label="Menü">☰</button>
+          <button type="button" class="btn icon tools-open" aria-label="Metronom ve tuner"><svg class="i" aria-hidden="true"><use href="#i-metro"/></svg></button>
+          <button type="button" id="btnMenu" class="btn icon" aria-label="Menü"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
           </span>
         </div>
         <input type="search" id="search" placeholder="Şarkı, sanatçı veya söz ara…" aria-label="Ara" autocomplete="off">
@@ -30,31 +60,33 @@
       </div>
     </header>
     <main class="wrap">
-      <a id="webSearch" class="btn web-search" target="_blank" rel="noopener noreferrer" hidden></a>
-      <button type="button" id="btnWebList" class="btn wide web-list" hidden>🔎 Sonuçları burada listele</button>
+      <div class="web-actions">
+        <a id="webSearch" class="btn" data-icon="globe" target="_blank" rel="noopener noreferrer" hidden>İnternette ara</a>
+        <button type="button" id="btnWebList" class="btn" data-icon="list" hidden>Burada listele</button>
+      </div>
       <ul id="webResults" class="results"></ul>
       <ul id="songList" class="song-list"></ul>
       <p id="emptyState" class="empty" hidden></p>
     </main>
-    <div class="fabs">
-      <button type="button" id="btnPaste" class="fab alt">📋 Panodan Ekle</button>
-      <button type="button" id="btnNew" class="fab">+ Yeni Şarkı</button>
+    <div class="lib-bar">
+      <button type="button" id="btnPaste" class="btn" data-icon="paste">Panodan Ekle</button>
+      <button type="button" id="btnNew" class="btn accent" data-icon="plus">Yeni Şarkı</button>
     </div>
   </div>
 
   <!-- ============ SAHNE ============ -->
   <section id="stageView" class="stage" hidden>
     <header class="stage-top">
-      <button type="button" id="btnBack" class="btn icon" aria-label="Geri">←</button>
+      <button type="button" id="btnBack" class="btn icon" aria-label="Geri"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg></button>
       <div class="stage-info">
         <h2 id="stTitle"></h2>
         <div id="stSub" class="stage-sub"></div>
       </div>
       <div class="pop-wrap">
-        <button type="button" id="btnMore" class="btn icon" aria-label="Diğer" aria-expanded="false">⋯</button>
+        <button type="button" id="btnMore" class="btn icon" aria-label="Diğer" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
         <div id="popMore" class="pop column" hidden>
-          <button type="button" id="btnChordEdit" class="btn">♪ Akorları Düzenle</button>
-          <button type="button" id="btnEdit" class="btn">✎ Düzenle</button>
+          <button type="button" id="btnChordEdit" class="btn" data-icon="note">Akorları Düzenle</button>
+          <button type="button" id="btnEdit" class="btn" data-icon="edit">Düzenle</button>
         </div>
       </div>
       <div class="stage-tools">
@@ -84,21 +116,21 @@
       </article>
     </div>
 
-    <button type="button" class="btn tools-open tools-fab" aria-label="Metronom ve tuner">♩</button>
+    <button type="button" class="btn tools-open tools-fab" aria-label="Metronom ve tuner"><svg class="i" aria-hidden="true"><use href="#i-metro"/></svg></button>
 
     <footer class="chord-bar">
       <span>Akora ya da heceye dokun</span>
-      <button type="button" id="btnUndo" class="btn">↶ Geri al</button>
+      <button type="button" id="btnUndo" class="btn" data-icon="undo">Geri al</button>
       <button type="button" id="btnDone" class="btn accent">Bitti</button>
     </footer>
 
     <footer class="stage-bottom">
-      <button type="button" id="btnPrev" class="btn icon" aria-label="Önceki şarkı">⏮</button>
-      <button type="button" id="btnPlay" class="btn play" aria-label="Kaydırmayı başlat">▶</button>
+      <button type="button" id="btnPrev" class="btn icon" aria-label="Önceki şarkı"><svg class="i" aria-hidden="true"><use href="#i-prev"/></svg></button>
+      <button type="button" id="btnPlay" class="btn play" aria-label="Kaydırmayı başlat"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></button>
       <input type="range" id="speed" min="1" max="10" step="1" aria-label="Kaydırma hızı">
       <output id="speedVal" for="speed"></output>
-      <button type="button" id="btnSaveSpeed" class="btn icon" title="Hızı bu şarkıya kaydet" aria-label="Hızı kaydet">💾</button>
-      <button type="button" id="btnNext" class="btn icon" aria-label="Sonraki şarkı">⏭</button>
+      <button type="button" id="btnSaveSpeed" class="btn icon" title="Hızı bu şarkıya kaydet" aria-label="Hızı kaydet"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg></button>
+      <button type="button" id="btnNext" class="btn icon" aria-label="Sonraki şarkı"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></button>
     </footer>
   </section>
 
@@ -107,7 +139,7 @@
     <form id="songForm" method="dialog" novalidate>
       <header class="dlg-head">
         <h3 id="formTitle">Yeni Şarkı</h3>
-        <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+        <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
       </header>
       <div class="dlg-body">
         <label>Şarkı Adı *<input name="title" required maxlength="120"></label>
@@ -139,7 +171,7 @@
         </label>
         <div class="convert">
           <button type="button" id="btnConvert" class="btn">Akorları çevir</button>
-          <button type="button" id="btnUndoConvert" class="btn" hidden>↶ Geri al</button>
+          <button type="button" id="btnUndoConvert" class="btn" hidden data-icon="undo">Geri al</button>
         </div>
         <label>Varsayılan kaydırma hızı: <b id="formSpeedVal"></b>
           <input name="scrollSpeed" type="range" min="1" max="10" step="1">
@@ -159,7 +191,7 @@
     <form id="sectionForm" method="dialog">
       <header class="dlg-head">
         <h3 id="sectionTitle"></h3>
-        <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+        <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
       </header>
       <div class="dlg-body">
         <div class="repeats">
@@ -182,7 +214,7 @@
     <form id="chordForm" method="dialog">
       <header class="dlg-head">
         <h3 id="chordTitle"></h3>
-        <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+        <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
       </header>
       <div class="dlg-body">
         <div id="chordQuick" class="quick"></div>
@@ -207,7 +239,7 @@
         <button type="button" id="tab-metro" class="btn" role="tab">Metronom</button>
         <button type="button" id="tab-tuner" class="btn" role="tab">Tuner</button>
       </div>
-      <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
     </header>
     <div class="dlg-body" id="panel-metro">
       <div class="bpm-row">
@@ -229,7 +261,7 @@
         <div class="meter"><i id="needle"></i></div>
         <p id="tunerInfo" class="hint"></p>
       </div>
-      <button type="button" id="btnMic" class="btn wide accent">🎤 Mikrofonu Aç</button>
+      <button type="button" id="btnMic" class="btn wide accent" data-icon="mic">Mikrofonu Aç</button>
       <label>Karar sesi<select id="voice"></select></label>
       <div id="octaves" class="tabs">
         <button type="button" class="btn" data-octave="-1">Pes</button>
@@ -238,21 +270,25 @@
       </div>
       <p class="hint">Notaya dokun: açılır / kapanır (La = 440 Hz).</p>
       <div id="notes" class="notes"></div>
-      <button type="button" id="btnToneOff" class="btn wide">■ Nota Sesini Kapat</button>
+      <button type="button" id="btnToneOff" class="btn wide" data-icon="stop">Nota Sesini Kapat</button>
     </div>
   </dialog>
 
   <!-- ============ MENÜ ============ -->
   <dialog id="menuDialog">
     <header class="dlg-head">
-      <h3>Menü</h3>
-      <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+      <h3>Ayarlar</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
     </header>
     <div class="dlg-body">
-      <button type="button" id="btnExport" class="btn wide">Dışa Aktar (.json)</button>
-      <button type="button" id="btnImport" class="btn wide">İçe Aktar (.json)</button>
+      <h4>Görünüm</h4>
+      <div id="themes" class="themes" role="group" aria-label="Tema"></div>
+      <h4>Yedek ve paylaşım</h4>
+      <button type="button" id="btnExport" class="btn wide" data-icon="download">Dışa Aktar (.json)</button>
+      <button type="button" id="btnImport" class="btn wide" data-icon="upload">İçe Aktar (.json)</button>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
       <p class="hint">Dosyayı WhatsApp'tan grup arkadaşlarına gönderebilirsin.</p>
+      <h4>İnternet araması</h4>
       <label>Arama anahtarı (Tavily)<input id="searchKey" type="password" autocomplete="off" spellcheck="false" placeholder="tvly-…"></label>
       <p class="hint">Anahtar <a href="https://app.tavily.com" target="_blank" rel="noopener noreferrer">app.tavily.com</a> adresinden alınır; yalnızca bu telefonda saklanır.</p>
     </div>
@@ -262,7 +298,7 @@
   <dialog id="importDialog">
     <header class="dlg-head">
       <h3>İçe Aktar</h3>
-      <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
     </header>
     <div class="dlg-body">
       <p id="importSummary"></p>

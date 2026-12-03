@@ -438,6 +438,71 @@ const Images = (() => {
   return { get, put, prune, compress, element };
 })();
 
+/* Repertone — görünüm: simgeler, tema ve vurgu rengi */
+const UI = (() => {
+  const SVG = 'http://www.w3.org/2000/svg';
+  const THEMES = {
+    'akustik-kafe': 'Akustik Kafe',
+    'studyo-konsolu': 'Stüdyo Konsolu',
+    'gece-cazi': 'Gece Cazı',
+    'vinil-plak': 'Vinil & Plak',
+    'analog-teyp': 'Analog Teyp',
+    'minimalist-monokrom': 'Minimalist Monokrom',
+    'gunduz-provasi': 'Gündüz Provası',
+    gece: 'Gece',
+  };
+
+  const icon = (name) => {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', 'i');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS(SVG, 'use');
+    use.setAttribute('href', `#i-${name}`);
+    svg.append(use);
+    return svg;
+  };
+
+  const label = (button, name, text) => button.replaceChildren(icon(name), ...(text ? [text] : []));
+
+  const apply = () => {
+    const { theme } = Store.settings;
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg-main').trim();
+    document.querySelectorAll('[data-theme-choice]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme)));
+  };
+
+  const card = ([id, name]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'theme-card';
+    button.dataset.theme = id;
+    button.dataset.themeChoice = id;
+    const title = document.createElement('span');
+    title.className = 'theme-name';
+    title.textContent = name;
+    const dots = document.createElement('span');
+    dots.className = 'theme-dots';
+    dots.setAttribute('aria-hidden', 'true');
+    dots.append(...[0, 1, 2].map(() => document.createElement('i')));
+    button.append(title, dots);
+    button.onclick = () => {
+      Store.settings.theme = id;
+      Store.save();
+      apply();
+    };
+    return button;
+  };
+
+  const init = () => {
+    document.querySelectorAll('[data-icon]').forEach((node) => node.prepend(icon(node.dataset.icon)));
+    document.getElementById('themes')?.replaceChildren(...Object.entries(THEMES).map(card));
+    apply();
+  };
+
+  return { icon, label, init, apply, THEMES: Object.keys(THEMES) };
+})();
+
 /* ================= Store (localStorage) ================= */
 const Store = (() => {
   const KEY = 'reperto_v1';
@@ -482,7 +547,11 @@ const Store = (() => {
       version: 1,
       songs,
       categories,
-      settings: { fontSize: int(settings.fontSize, 12, 44, 20), showChords: settings.showChords !== false },
+      settings: {
+        fontSize: int(settings.fontSize, 12, 44, 20),
+        showChords: settings.showChords !== false,
+        theme: UI.THEMES.includes(settings.theme) ? settings.theme : 'akustik-kafe',
+      },
     };
   };
 
@@ -620,7 +689,8 @@ const Library = (() => {
     btn.onclick = () => { category = name; render(); };
     wrap.append(btn);
     if (name && category === name) {
-      const del = el('button', 'chip-del', '✕');
+      const del = el('button', 'chip-del');
+      del.append(UI.icon('close'));
       del.type = 'button';
       del.setAttribute('aria-label', `${name} listesini sil`);
       del.onclick = () => {
@@ -677,9 +747,7 @@ const Library = (() => {
     const text = $('search').value.trim();
     const link = $('webSearch');
     link.hidden = !text;
-    if (!text) return;
-    link.href = `https://www.google.com/search?q=${encodeURIComponent(text + ' akor')}`;
-    link.textContent = `🌐 İnternette ara: ${text}`;
+    if (text) link.href = `https://www.google.com/search?q=${encodeURIComponent(text + ' akor')}`;
   };
 
   const renderList = () => {
@@ -728,7 +796,8 @@ const Editor = (() => {
   const showImages = () => {
     $('formImages').replaceChildren(...images.map((id) => {
       const box = el('div', 'thumb');
-      const del = el('button', 'btn icon', '✕');
+      const del = el('button', 'btn icon');
+      del.append(UI.icon('close'));
       del.type = 'button';
       del.setAttribute('aria-label', 'Görseli kaldır');
       del.onclick = () => { images = images.filter((i) => i !== id); showImages(); saveDraft(); };
@@ -1400,7 +1469,7 @@ const Stage = (() => {
 
   const init = () => {
     Scroller.init($('stScroll'), (playing) => {
-      $('btnPlay').textContent = playing ? '⏸' : '▶';
+      UI.label($('btnPlay'), playing ? 'pause' : 'play');
       $('btnPlay').setAttribute('aria-label', playing ? 'Kaydırmayı durdur' : 'Kaydırmayı başlat');
       showPop();
       setCompact(playing);
@@ -1556,6 +1625,7 @@ const Transfer = (() => {
 
 /* ================= Başlat ================= */
 Store.load();
+UI.init();
 Library.init();
 Editor.init();
 Stage.init();
@@ -1568,6 +1638,7 @@ document.addEventListener('DOMContentLoaded', () => withTools((t) => t.init()));
 window.addEventListener('storage', (e) => {
   if (e.key !== Store.KEY) return;
   Store.load();
+  UI.apply();
   Library.render();
   Stage.refresh();
 });

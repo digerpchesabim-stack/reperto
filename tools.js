@@ -403,7 +403,7 @@ const Tools = (() => {
     $('bpmValue').textContent = Metronome.bpm;
     $('bpmSlider').value = Metronome.bpm;
     $('pattern').value = Metronome.pattern;
-    $('btnMetro').textContent = Metronome.running ? '■ Durdur' : '▶ Başlat';
+    UI.label($('btnMetro'), Metronome.running ? 'stop' : 'play', Metronome.running ? 'Durdur' : 'Başlat');
     $('beats').replaceChildren(...Metronome.accents().map((level) => el('span', `beat l${level}`)));
     showRunning();
   };
@@ -448,7 +448,7 @@ const Tools = (() => {
 
   const stopMic = () => {
     Tuner.stop();
-    $('btnMic').textContent = '🎤 Mikrofonu Aç';
+    UI.label($('btnMic'), 'mic', 'Mikrofonu Aç');
     showPitch(0);
   };
 
@@ -461,7 +461,7 @@ const Tools = (() => {
   const toggleMic = async () => {
     if (Tuner.running) { stopMic(); return; }
     try {
-      if (await Tuner.start(showPitch)) $('btnMic').textContent = '■ Mikrofonu Kapat';
+      if (await Tuner.start(showPitch)) UI.label($('btnMic'), 'stop', 'Mikrofonu Kapat');
     } catch {
       toast('Mikrofon açılamadı: izin ver ve tekrar dene');
     }
