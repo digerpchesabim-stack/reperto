@@ -159,21 +159,23 @@ const Tone = (() => {
     return { buffer, playbackRate: (freq * (period - 0.5)) / rate };
   };
 
-  // Her ses çaldığı kaynakları döndürür; every: sönen sesi yeniden vurma süresi (sn)
+  // Tek vuruş: harmonik güçlü başlar, sustain düzeyine inip durdurulana kadar sürer
+  const held = (ctx, out, freq, partials) => partials.map(([peak, sustain, decay], i) => {
+    const part = osc(ctx, out, 'sine', freq * (i + 1), 0);
+    const now = ctx.currentTime;
+    part.gain.gain.setValueAtTime(0, now);
+    part.gain.gain.linearRampToValueAtTime(peak, now + 0.008);
+    part.gain.gain.setTargetAtTime(sustain, now + 0.008, decay);
+    return part.node;
+  });
+
+  // Her ses çaldığı kaynakları döndürür
   const VOICES = {
     duz: { name: 'Düz ton', play: (ctx, out, f) => [osc(ctx, out, 'triangle', f, 0.6).node] },
     piyano: {
       name: 'Piyano',
-      every: 3,
-      play: (ctx, out, f) => [0.5, 0.22, 0.11, 0.06, 0.03].map((level, i) => {
-        const part = osc(ctx, out, 'sine', f * (i + 1), 0);
-        const now = ctx.currentTime;
-        part.gain.gain.setValueAtTime(0, now);
-        part.gain.gain.linearRampToValueAtTime(level, now + 0.008);
-        part.gain.gain.setTargetAtTime(0, now + 0.008, 1.1 / (1 + i * 0.7));
-        part.node.stop(now + 3.2);
-        return part.node;
-      }),
+      play: (ctx, out, f) => held(ctx, out, f,
+        [[0.5, 0.26, 0.9], [0.22, 0.08, 0.6], [0.11, 0.035, 0.4], [0.06, 0.012, 0.3], [0.03, 0.005, 0.2]]),
     },
     org: {
       name: 'Org',
@@ -182,15 +184,18 @@ const Tone = (() => {
     },
     baglama: {
       name: 'Bağlama / telli',
-      every: 2.5,
       play: (ctx, out, f) => {
+        // Mızrap vuruşu (tel benzetimi) + ardından süren tınlama
         const source = ctx.createBufferSource();
+        const level = ctx.createGain();
         const { buffer, playbackRate } = pluckBuffer(ctx, f);
         source.buffer = buffer;
         source.playbackRate.value = playbackRate;
-        source.connect(out);
+        level.gain.value = 0.55;
+        source.connect(level).connect(out);
         source.start();
-        return [source];
+        return [source, ...held(ctx, out, f,
+          [[0.16, 0.16, 0.2], [0.14, 0.12, 0.8], [0.12, 0.08, 0.7], [0.08, 0.04, 0.5], [0.05, 0.025, 0.4]])];
       },
     },
     ney: {
@@ -227,11 +232,9 @@ const Tone = (() => {
   let current = -1;
   let master = null;
   let sources = [];
-  let timer = 0;
 
   const stop = () => {
     if (!master) return;
-    clearInterval(timer);
     const ctx = AudioEngine();
     const old = { master, sources };
     master.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
@@ -247,15 +250,13 @@ const Tone = (() => {
   const start = (note) => {
     stop();
     const ctx = AudioEngine();
-    const { play, every } = VOICES[voice];
+    const { play } = VOICES[voice];
     master = ctx.createGain();
     const attack = voice === 'yayli' || voice === 'ney' ? 0.12 : 0.01;
     master.gain.value = 0;
     master.gain.setTargetAtTime(0.7, ctx.currentTime, attack);
     master.connect(ctx.destination);
-    const strike = () => { sources = play(ctx, master, frequency(note, octave)); };
-    strike();
-    if (every) timer = setInterval(strike, every * 1000);
+    sources = play(ctx, master, frequency(note, octave));
     current = note;
   };
 
