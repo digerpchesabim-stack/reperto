@@ -1170,6 +1170,8 @@ const Stage = (() => {
     Scroller.stop();
     showPop();
     setEditing(false);
+    Tools.close();
+    Tools.useSong(song);
     currentId = id;
     Scroller.speed = song.scrollSpeed;
     $('speed').value = song.scrollSpeed;
@@ -1193,6 +1195,8 @@ const Stage = (() => {
     if (!isOpen()) return;
     Scroller.stop();
     setEditing(false);
+    Tools.close();
+    Tools.useSong(null);
     WakeLock.off();
     currentId = null;
     $('stageView').hidden = true;
@@ -1224,7 +1228,10 @@ const Stage = (() => {
   const refresh = (changedId) => {
     if (!isOpen()) return;
     if (!Store.get(currentId)) { close(); return; }
-    if (changedId === currentId) offsets.delete(currentId);
+    if (changedId === currentId) {
+      offsets.delete(currentId);
+      Tools.useSong(Store.get(currentId));
+    }
     queue = buildQueue(currentId);
     ['chordDialog', 'sectionDialog'].forEach((id) => { if ($(id).open) $(id).close(); });
     undoStack = [];
@@ -1482,6 +1489,8 @@ Editor.init();
 Stage.init();
 Transfer.init();
 Library.render();
+// tools.js bu dosyadan sonra yüklenir
+document.addEventListener('DOMContentLoaded', () => Tools.init());
 
 // Başka sekmede yapılan değişiklikleri al
 window.addEventListener('storage', (e) => {

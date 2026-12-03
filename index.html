@@ -20,7 +20,10 @@
       <div class="wrap">
         <div class="lib-title">
           <h1>Reperto</h1>
+          <span class="head-actions">
+          <button type="button" class="btn icon tools-open" aria-label="Metronom ve tuner">♩</button>
           <button type="button" id="btnMenu" class="btn icon" aria-label="Menü">☰</button>
+          </span>
         </div>
         <input type="search" id="search" placeholder="Şarkı, sanatçı veya söz ara…" aria-label="Ara" autocomplete="off">
         <nav id="chips" class="chips" aria-label="Setlistler"></nav>
@@ -75,6 +78,8 @@
         <div id="stLyrics" class="lyrics"></div>
       </article>
     </div>
+
+    <button type="button" class="btn tools-open tools-fab" aria-label="Metronom ve tuner">♩</button>
 
     <footer class="chord-bar">
       <span>Akora ya da heceye dokun</span>
@@ -190,6 +195,41 @@
     </form>
   </dialog>
 
+  <!-- ============ METRONOM / TUNER ============ -->
+  <dialog id="toolsDialog">
+    <header class="dlg-head">
+      <div class="tabs" role="tablist">
+        <button type="button" id="tab-metro" class="btn" role="tab">Metronom</button>
+        <button type="button" id="tab-tuner" class="btn" role="tab">Tuner</button>
+      </div>
+      <button type="button" class="btn icon" data-close aria-label="Kapat">✕</button>
+    </header>
+    <div class="dlg-body" id="panel-metro">
+      <div class="bpm-row">
+        <button type="button" id="bpmDown" class="btn" aria-label="Yavaşlat">−</button>
+        <div><output id="bpmValue"></output><span>BPM</span></div>
+        <button type="button" id="bpmUp" class="btn" aria-label="Hızlandır">+</button>
+      </div>
+      <input type="range" id="bpmSlider" min="20" max="300" aria-label="Tempo">
+      <div id="beats" class="beats"></div>
+      <button type="button" id="btnMetro" class="btn wide accent"></button>
+      <button type="button" id="btnTap" class="btn wide">Dokunarak tempo bul</button>
+      <label>Usul<select id="pattern"></select></label>
+      <label>Ses<input type="range" id="volume" min="0" max="100" value="80"></label>
+      <button type="button" id="btnSaveTempo" class="btn wide">Tempoyu şarkıya kaydet</button>
+    </div>
+    <div class="dlg-body" id="panel-tuner">
+      <div id="tuner" class="tuner">
+        <output id="tunerNote">–</output>
+        <div class="meter"><i id="needle"></i></div>
+        <p id="tunerInfo" class="hint"></p>
+      </div>
+      <button type="button" id="btnMic" class="btn wide accent">🎤 Mikrofonu Aç</button>
+      <p class="hint">Nota sesi (La = 440 Hz). Açıp kapatmak için dokun.</p>
+      <div id="notes" class="notes"></div>
+    </div>
+  </dialog>
+
   <!-- ============ MENÜ ============ -->
   <dialog id="menuDialog">
     <header class="dlg-head">
@@ -222,5 +262,6 @@
   <div id="toast" role="status" aria-live="polite"></div>
 
   <script src="app.js" defer></script>
+  <script src="tools.js" defer></script>
 </body>
 </html>
