@@ -192,6 +192,14 @@ input[type="range"] { accent-color: var(--accent); width: 100%; min-height: 32px
   color: var(--muted);
 }
 
+.stage-images:not(:empty) { margin-bottom: 16px; }
+.stage-images .song-image { display: block; width: 100%; height: auto; margin-bottom: 8px; border-radius: 6px; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.thumbs:not(:empty) { margin-bottom: 10px; }
+.thumb { position: relative; width: 96px; height: 128px; }
+.thumb .song-image { width: 100%; height: 100%; object-fit: cover; object-position: top; border-radius: 6px; }
+.thumb .btn { position: absolute; top: 2px; right: 2px; min-height: 36px; width: 36px; min-width: 36px; }
+
 .lyrics { font-size: var(--lyric-size); line-height: 1.3; }
 .line { min-height: 1.3em; margin-bottom: .3em; overflow-wrap: break-word; }
 .line.section {

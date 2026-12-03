@@ -63,6 +63,7 @@
     <div id="stScroll" class="stage-scroll" tabindex="-1">
       <article class="sheet">
         <p id="stNotes" class="stage-notes" hidden></p>
+        <div id="stImages" class="stage-images"></div>
         <div id="stLyrics" class="lyrics"></div>
       </article>
     </div>
@@ -102,6 +103,12 @@
           <legend>Kategori / Setlist</legend>
           <div id="formCats" class="checks"></div>
           <input name="newCategory" maxlength="40" placeholder="Yeni liste adı (isteğe bağlı)">
+        </fieldset>
+        <fieldset>
+          <legend>Görseller (ekran görüntüsü, nota)</legend>
+          <div id="formImages" class="thumbs"></div>
+          <button type="button" id="btnAddImage" class="btn wide">+ Görsel Ekle</button>
+          <input type="file" id="imageFile" accept="image/*" multiple hidden>
         </fieldset>
         <label>Sözler ve Akorlar
           <textarea name="lyrics" rows="12" spellcheck="false" placeholder="[Am]Akoru hecenin [G]önüne yaz&#10;[Nakarat]"></textarea>

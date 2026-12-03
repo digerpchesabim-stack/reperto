@@ -1,6 +1,6 @@
 'use strict';
 /* Reperto — Faz 1
-   Modüller: Util · Music · Store · Library · Editor · Stage · Scroller · WakeLock · Transfer */
+   Modüller: Util · Music · Images · Store · Library · Editor · Stage · Scroller · WakeLock · Transfer */
 
 /* ================= Util ================= */
 const Util = (() => {
@@ -155,6 +155,72 @@ const Music = (() => {
   return { isChord, transposeChord, transposeLyrics, plainText, parseSection, setSectionNote, renderLyrics };
 })();
 
+/* ================= Images (IndexedDB) ================= */
+const Images = (() => {
+  const STORE = 'images';
+  const DATA_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+  let opening;
+
+  const db = () => opening || (opening = new Promise((resolve, reject) => {
+    const req = indexedDB.open('reperto', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => { opening = null; reject(req.error); };
+  }));
+
+  const run = async (mode, work) => {
+    const tx = (await db()).transaction(STORE, mode);
+    const request = work(tx.objectStore(STORE));
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve(request?.result);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  };
+
+  const get = (id) => run('readonly', (s) => s.get(id));
+  const put = (entries) => run('readwrite', (s) => {
+    entries.forEach(([id, url]) => { if (DATA_URL.test(url)) s.put(url, id); });
+  });
+
+  // Hiçbir şarkının kullanmadığı görselleri siler
+  const prune = async (used) => {
+    const keys = await run('readonly', (s) => s.getAllKeys());
+    const extra = keys.filter((k) => !used.has(k));
+    if (extra.length) await run('readwrite', (s) => { extra.forEach((k) => s.delete(k)); });
+  };
+
+  // Küçültüp JPEG'e çevirir
+  const compress = (file) => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1200 / img.naturalWidth, 6000 / img.naturalHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Görsel açılamadı')); };
+    img.src = url;
+  });
+
+  const element = (id, source) => {
+    const img = Util.el('img', 'song-image');
+    img.alt = 'Şarkı görseli';
+    Promise.resolve(source || get(id)).then((url) => {
+      if (url) img.src = url; else img.alt = 'Görsel bulunamadı';
+    }).catch(() => { img.alt = 'Görsel okunamadı'; });
+    return img;
+  };
+
+  return { get, put, prune, compress, element };
+})();
+
 /* ================= Store (localStorage) ================= */
 const Store = (() => {
   const KEY = 'reperto_v1';
@@ -180,6 +246,7 @@ const Store = (() => {
     notes: str(s.notes, 500),
     categories: unique(Array.isArray(s.categories) ? s.categories : []),
     lyrics: typeof s.lyrics === 'string' ? s.lyrics.slice(0, 20000) : '',
+    images: unique(Array.isArray(s.images) ? s.images : []),
     scrollSpeed: int(s.scrollSpeed, 1, 10, 3),
     updatedAt: Number(s.updatedAt) || 0,
   });
@@ -248,6 +315,7 @@ const Store = (() => {
   };
 
   const get = (id) => data.songs.find((s) => s.id === id);
+  const pruneImages = () => Images.prune(new Set(data.songs.flatMap((s) => s.images))).catch(() => {});
 
   const list = (category) => data.songs
     .filter((s) => !category || s.categories.includes(category))
@@ -313,7 +381,7 @@ const Store = (() => {
   };
 
   return {
-    KEY, load, save, get, list, upsert, remove, addCategory, removeCategory, merge, replace, parseData,
+    KEY, load, save, get, pruneImages, list, upsert, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get settings() { return data.settings; },
     get snapshot() { return data; },
@@ -416,11 +484,44 @@ const Editor = (() => {
   const { $, el, toast } = Util;
   let editing = null;
   let initial = '';
+  let images = [];      // formdaki görsel id'leri
+  let added = new Map(); // henüz kaydedilmemiş görseller
+  let busy = false;
 
   const form = () => $('songForm');
   const field = (name) => form().elements.namedItem(name);
-  const snapshot = () => JSON.stringify([...new FormData(form())]);
+  const snapshot = () => JSON.stringify([...new FormData(form()), images]);
   const showSpeed = () => { $('formSpeedVal').textContent = field('scrollSpeed').value; };
+
+  const showImages = () => {
+    $('formImages').replaceChildren(...images.map((id) => {
+      const box = el('div', 'thumb');
+      const del = el('button', 'btn icon', '✕');
+      del.type = 'button';
+      del.setAttribute('aria-label', 'Görseli kaldır');
+      del.onclick = () => { images = images.filter((i) => i !== id); showImages(); };
+      box.append(Images.element(id, added.get(id)), del);
+      return box;
+    }));
+  };
+
+  const addImages = async (event) => {
+    const files = [...event.target.files];
+    event.target.value = '';
+    busy = true;
+    for (const file of files) {
+      try {
+        const url = await Images.compress(file);
+        const id = Util.uid();
+        added.set(id, url);
+        images.push(id);
+        showImages();
+      } catch {
+        toast('Görsel açılamadı');
+      }
+    }
+    busy = false;
+  };
 
   const open = (id, presetCategory) => {
     editing = id ? Store.get(id) : null;
@@ -443,6 +544,9 @@ const Editor = (() => {
       return label;
     }));
     showSpeed();
+    images = [...(editing?.images || [])];
+    added = new Map();
+    showImages();
     initial = snapshot();
     $('songDialog').showModal();
     $('songForm').querySelector('.dlg-body').scrollTop = 0;
@@ -451,20 +555,32 @@ const Editor = (() => {
   // Kaydedilmemiş değişiklik varsa onay iste
   const canClose = () => snapshot() === initial || confirm('Değişiklikler kaydedilmeden kapatılsın mı?');
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
+    if (busy) { toast('Görsel hazırlanıyor, bekle'); return; }
     const data = new FormData(form());
     if (!String(data.get('title')).trim()) {
       toast('Şarkı adı gerekli');
       field('title').focus();
       return;
     }
+    busy = true;
+    try {
+      const fresh = images.filter((id) => added.has(id)).map((id) => [id, added.get(id)]);
+      if (fresh.length) await Images.put(fresh);
+    } catch {
+      toast('Görsel kaydedilemedi: depolama dolu veya kapalı');
+      return;
+    } finally {
+      busy = false;
+    }
     const categories = data.getAll('cat');
-    const added = Store.addCategory(data.get('newCategory'));
-    if (added) categories.push(added);
+    const newList = Store.addCategory(data.get('newCategory'));
+    if (newList) categories.push(newList);
     const values = Object.fromEntries(['title', 'artist', 'key', 'rhythm', 'bpm', 'capo', 'notes', 'lyrics', 'scrollSpeed']
       .map((n) => [n, data.get(n)]));
-    const saved = Store.upsert({ ...(editing || {}), ...values, categories });
+    const saved = Store.upsert({ ...(editing || {}), ...values, categories, images });
+    Store.pruneImages();
     $('songDialog').close();
     Library.render();
     Stage.refresh(saved.id);
@@ -474,6 +590,7 @@ const Editor = (() => {
   const removeSong = () => {
     if (!editing || !confirm(`"${editing.title}" silinsin mi?`)) return;
     Store.remove(editing.id);
+    Store.pruneImages();
     $('songDialog').close();
     Stage.close();
     Library.render();
@@ -484,6 +601,8 @@ const Editor = (() => {
     form().addEventListener('submit', submit);
     field('scrollSpeed').addEventListener('input', showSpeed);
     $('btnDelete').onclick = removeSong;
+    $('btnAddImage').onclick = () => $('imageFile').click();
+    $('imageFile').onchange = addImages;
     const dialog = $('songDialog');
     dialog.querySelectorAll('[data-close]').forEach((b) => {
       b.onclick = () => { if (canClose()) dialog.close(); };
@@ -634,6 +753,12 @@ const Stage = (() => {
     $('stNotes').textContent = song.notes;
     $('stNotes').hidden = !song.notes;
     Music.renderLyrics($('stLyrics'), song.lyrics, steps);
+    // Görseller yalnızca değişince yeniden çizilir (kaydırma yeri bozulmasın)
+    const box = $('stImages');
+    if (box.dataset.ids !== song.images.join()) {
+      box.dataset.ids = song.images.join();
+      box.replaceChildren(...song.images.map((id) => Images.element(id)));
+    }
 
     $('btnSaveKey').hidden = !steps;
     $('btnPrev').disabled = index <= 0;
@@ -848,10 +973,21 @@ const Stage = (() => {
 const Transfer = (() => {
   const { $, toast } = Util;
   let incoming = null;
+  let pictures = [];
 
-  const exportFile = () => {
+  const exportFile = async () => {
     const { songs, categories } = Store.snapshot;
-    const payload = { app: 'reperto', version: 1, exportedAt: new Date().toISOString(), categories, songs };
+    const images = {};
+    try {
+      for (const id of new Set(songs.flatMap((s) => s.images))) {
+        const picture = await Images.get(id);
+        if (picture) images[id] = picture;
+      }
+    } catch {
+      toast('Görseller okunamadı, dışa aktarılmadı');
+      return;
+    }
+    const payload = { app: 'reperto', version: 1, exportedAt: new Date().toISOString(), categories, songs, images };
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
@@ -866,8 +1002,10 @@ const Transfer = (() => {
 
   const readFile = async (file) => {
     try {
-      if (file.size > 5 * 1024 * 1024) throw new Error('Dosya çok büyük');
-      incoming = Store.parseData(JSON.parse(await file.text()));
+      if (file.size > 60 * 1024 * 1024) throw new Error('Dosya çok büyük');
+      const raw = JSON.parse(await file.text());
+      incoming = Store.parseData(raw);
+      pictures = Object.entries(raw.images || {}).filter(([, url]) => typeof url === 'string');
     } catch {
       toast('Geçerli bir Reperto dosyası değil');
       return;
@@ -878,8 +1016,26 @@ const Transfer = (() => {
     $('importDialog').showModal();
   };
 
-  const finish = (message) => {
+  // Önce görseller yazılır; yazılamazsa kütüphaneye dokunulmaz
+  const apply = async (change) => {
+    const data = incoming;
+    const files = pictures;
+    if (!data) return;
     incoming = null;
+    try {
+      if (files.length) await Images.put(files);
+    } catch {
+      incoming = data;
+      toast('Görseller kaydedilemedi, içe aktarılmadı');
+      return;
+    }
+    const message = change(data);
+    Store.pruneImages();
+    finish(message);
+  };
+
+  const finish = (message) => {
+    pictures = [];
     $('importDialog').close();
     Library.render();
     toast(message);
@@ -894,14 +1050,16 @@ const Transfer = (() => {
       e.target.value = '';
       if (file) readFile(file);
     };
-    $('btnMerge').onclick = () => {
-      const r = Store.merge(incoming);
-      finish(`${r.added} yeni, ${r.updated} güncellendi, ${r.same} aynı kaldı`);
-    };
+    $('btnMerge').onclick = () => apply((data) => {
+      const r = Store.merge(data);
+      return `${r.added} yeni, ${r.updated} güncellendi, ${r.same} aynı kaldı`;
+    });
     $('btnReplace').onclick = () => {
       if (!confirm('Bu cihazdaki tüm şarkılar silinecek. Emin misin?')) return;
-      Store.replace(incoming);
-      finish('Kütüphane dosyadakiyle değiştirildi');
+      apply((data) => {
+        Store.replace(data);
+        return 'Kütüphane dosyadakiyle değiştirildi';
+      });
     };
     ['menuDialog', 'importDialog'].forEach((id) => {
       $(id).querySelector('[data-close]').onclick = () => $(id).close();
