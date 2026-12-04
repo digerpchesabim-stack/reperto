@@ -713,3 +713,20 @@ a.btn { color: var(--text-primary); text-decoration: none; }
 }
 @media (prefers-reduced-motion: reduce) { #btnKararTone .dot { animation: none !important; } }
 .stage.compact .stage-strip { padding-top: 4px; }
+
+/* ---------- Bölümler: nakarat vurgulu, diğerleri soluk ---------- */
+.line.section.verse { min-height: .5em; }
+.line.section.minor { color: var(--text-muted); font-size: .65em; font-weight: 600; }
+.line.section.chorus { color: var(--accent-primary); font-size: .95em; }
+.line.in-chorus { padding-left: 12px; border-left: 4px solid var(--accent-primary); margin-bottom: 0; padding-bottom: .3em; }
+
+/* ---------- Aradaki notlar ---------- */
+.line.line-note { padding-block: .4em; }
+.line.section.verse .section-btn:not(:has(span)) { display: block; width: 100%; min-height: 1.2em; }
+.line-note .section-btn { display: block; width: 100%; padding: 8px 12px; font-size: .85em; font-weight: 600; letter-spacing: normal; color: var(--text-primary); background: var(--bg-elevated); border: 1px dashed var(--accent-primary); border-radius: 8px; }
+.note-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.note-row input { flex: 1; min-width: 0; }
+
+/* ---------- Sözlerin sonu ---------- */
+#btnPlayed { margin-top: 28px; min-height: 52px; }
+.chord-edit #btnPlayed { display: none; }

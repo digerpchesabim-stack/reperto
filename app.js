@@ -62,7 +62,7 @@ const Music = (() => {
   const transposeLyrics = (lyrics, steps) =>
     lyrics.replace(TOKEN, (_, c) => `[${transposeChord(c, steps)}]`);
 
-  const plainText = (lyrics) => lyrics.replace(TOKEN, (_, c) => (isChord(c) ? '' : c.replace('|', ' ')));
+  const plainText = (lyrics) => lyrics.replace(TOKEN, (_, c) => (isChord(c) ? '' : c.replace(/^not(\||$)/i, '').replace('|', ' ')));
 
   /* Satırı kelimelere, kelimeleri {chord, text} parçalarına ayırır.
      Satır kırılması yalnızca kelime aralarında olur, akor hecesinden kopmaz. */
@@ -105,30 +105,83 @@ const Music = (() => {
     return { label: label.trim(), note: rest.join(' ').trim() };
   };
 
+  const isNote = (section) => /^not$/i.test(section.label);
+
+  // Köşeli parantezsiz yazılmış başlık satırları: "Nakarat:", "2. Kıta"
+  const PLAIN_HEADING = /^(\d+\s*[.)]?\s*)?([iı]ntro|g[iı]r[iı]ş|k[ıi]ta|nakarat|köprü|solo|ara|f[iı]nal|outro|verse|chorus|br[iı]dge)(\s*\d+)?(\s*\(?[x×]\s*\d+\)?)?\s*:?$/;
+
+  const kindOf = (label) => {
+    const text = label.toLocaleLowerCase('tr');
+    if (/nakarat|chorus|refrain/.test(text)) return 'chorus';
+    return /^(\d+\s*[.)]?\s*)?(kıta|kita|verse)(?![a-zçğıöşü])/.test(text) ? 'verse' : 'minor';
+  };
+
   const setSectionNote = (lyrics, index, note) => {
     const lines = lyrics.replace(/\r/g, '').split('\n');
     const section = parseSection(lines[index] || '');
     if (!section) return lyrics;
     const clean = note.replace(/[\[\]|\r\n]/g, ' ').trim();
-    lines[index] = clean ? `[${section.label}|${clean}]` : `[${section.label}]`;
+    // Boşaltılan serbest not satırı tamamen silinir
+    if (!clean && isNote(section)) lines.splice(index, 1);
+    else lines[index] = clean ? `[${section.label}|${clean}]` : `[${section.label}]`;
     return lines.join('\n');
   };
 
   const renderLyrics = (container, lyrics, steps) => {
     const frag = document.createDocumentFragment();
+    let chorus = false;
+    let blanks = []; // nakarat sonundaki boş satırlar çizgisiz kalır
+    const add = (line, blank) => {
+      if (chorus) line.classList.add('in-chorus');
+      blanks = blank ? [...blanks, line] : [];
+      frag.append(line);
+    };
+    const endChorus = () => {
+      blanks.forEach((l) => l.classList.remove('in-chorus'));
+      blanks = [];
+      chorus = false;
+    };
     lyrics.replace(/\r/g, '').split('\n').forEach((raw, index) => {
       const line = Util.el('div', 'line');
       const section = parseSection(raw);
-      if (section) {
-        line.classList.add('section');
-        const btn = Util.el('button', 'section-btn');
+      if (section && isNote(section)) {
+        if (!section.note) return;
+        line.classList.add('line-note');
+        const btn = Util.el('button', 'section-btn', section.note);
         btn.type = 'button';
         btn.dataset.line = index;
-        btn.title = 'Bölüme not ekle';
-        btn.append(Util.el('span', '', section.label.toLocaleUpperCase('tr')));
-        if (section.note) btn.append(Util.el('span', 'section-note', section.note));
+        btn.title = 'Notu düzenle';
         line.append(btn);
-        frag.append(line);
+        add(line, true);
+        return;
+      }
+      const plain = !section && PLAIN_HEADING.test(raw.trim().toLocaleLowerCase('tr'));
+      if (section || plain) {
+        const label = section ? section.label : raw.trim().replace(/\s*:$/, '');
+        const repeatToken = /[x×]\s*\d+|\d+\s*[x×]/i;
+        let kind = kindOf(label);
+        const extra = label.replace(repeatToken, '').replace(/k[ıi]ta|verse/i, '').replace(/[\d\s().:\-–]/g, '');
+        if (kind === 'verse' && extra) kind = 'minor';
+        endChorus();
+        chorus = kind === 'chorus';
+        line.classList.add('section', kind);
+        // "Kıta" yazılmaz; yalnızca tekrar sayısı ve notu görünür
+        const times = label.match(repeatToken)?.[0].match(/\d+/)[0];
+        const shown = kind === 'verse' ? times && `×${times}` : label.toLocaleUpperCase('tr');
+        // Notsuz kıtada boşluk yine dokunulabilir: not buradan eklenir
+        if (shown || section) {
+          const head = Util.el(section ? 'button' : 'span', section ? 'section-btn' : 'section-plain');
+          if (section) {
+            head.type = 'button';
+            head.dataset.line = index;
+            head.title = 'Bölüme not ekle';
+          }
+          if (shown) head.append(Util.el('span', 'section-label', shown));
+          if (!shown && !section?.note) head.setAttribute('aria-label', 'Kıtaya not ekle');
+          if (section?.note) head.append(Util.el('span', 'section-note', section.note));
+          line.append(head);
+        }
+        add(line);
         return;
       }
       const items = parseLine(raw);
@@ -150,12 +203,13 @@ const Music = (() => {
         });
         line.append(word);
       });
-      frag.append(line);
+      add(line, !raw.trim());
     });
+    if (chorus) blanks.forEach((l) => l.classList.remove('in-chorus'));
     container.replaceChildren(frag);
   };
 
-  return { isChord, transposeChord, transposeLyrics, plainText, parseSection, setSectionNote, renderLyrics };
+  return { isChord, transposeChord, transposeLyrics, plainText, parseSection, isNote, setSectionNote, renderLyrics };
 })();
 
 /* ================= Karar (başlangıç tonu) ================= */
@@ -236,7 +290,7 @@ const ChordSheet = (() => {
   const FILLER = /^(\||-|–|\/|\(?[x×]\d+\)?)$/i;
   const JUNK = /bedava-sitem|ücretsiz kayıt ol/i;
 
-  const HEADING = /^(intro|giriş|kıta|nakarat|köprü|solo|ara|final|outro|verse|chorus|bridge)(\s*[\d:().×x-]*)$/;
+  const HEADING = /^(?:\d+\s*[.)]\s*)?(intro|giriş|kıta|nakarat|köprü|solo|ara|final|outro|verse|chorus|bridge)(\s*[\d:().×x-]*)$/;
   const TAB = /-{3,}|\|.*-{2,}/;
 
   const expandTabs = (line) => {
@@ -625,7 +679,7 @@ const Store = (() => {
       categories,
       settings: {
         fontSize: int(settings.fontSize, 12, 44, 20),
-        showChords: settings.showChords !== false,
+        chords: settings.chords === true, // akorlar istenince açılır
         theme: UI.THEMES.includes(settings.theme) ? settings.theme : 'akustik-kafe',
         sort: ['default', 'stale', 'most', 'az'].includes(settings.sort) ? settings.sort : 'default',
       },
@@ -1004,6 +1058,34 @@ const Editor = (() => {
     toast('Akorlar çevrildi, kontrol et');
   };
 
+  // İmleç satır başındaysa not o satırın üstüne, değilse altına girer
+  const addNote = () => {
+    const text = $('noteText').value.replace(/[\[\]|\r\n]/g, ' ').trim();
+    if (!text) { $('noteText').focus(); return; }
+    const box = field('lyrics');
+    const { value, selectionStart: pos } = box;
+    const tag = `[Not|${text}]`;
+    const start = pos ? value.lastIndexOf('\n', pos - 1) + 1 : 0;
+    let end = value.indexOf('\n', pos);
+    if (end < 0) end = value.length;
+    const before = pos === start;
+    const at = before ? start : end;
+    const piece = !value ? tag : before && start < value.length ? `${tag}\n` : `${at && value[at - 1] !== '\n' ? '\n' : ''}${tag}`;
+    if (value.length + piece.length > Store.MAX_LYRICS) { toast('Sözler çok uzun'); return; }
+    setUndo(null);
+    box.value = value.slice(0, at) + piece + value.slice(at);
+    box.selectionStart = box.selectionEnd = at + piece.length;
+    showNoteRow(false);
+    saveDraft();
+    toast('Not eklendi');
+  };
+
+  const showNoteRow = (on) => {
+    $('noteRow').hidden = !on;
+    $('noteText').value = '';
+    if (on) $('noteText').focus();
+  };
+
   const onPaste = (event) => {
     const pasted = event.clipboardData?.getData('text/plain') || '';
     const result = ChordSheet.convert(pasted);
@@ -1093,6 +1175,7 @@ const Editor = (() => {
     showImages();
     plays = [...(editing?.playHistory || [])];
     showPlays();
+    showNoteRow(false);
     Ocr.reset();
     if (prefill) {
       ['title', 'key', 'lyrics'].forEach((n) => { field(n).value = prefill[n] || ''; });
@@ -1111,6 +1194,10 @@ const Editor = (() => {
     event.preventDefault();
     if (busy) { toast('Görsel hazırlanıyor, bekle'); return; }
     if (Ocr.running) { toast('Sözler çıkarılıyor, bekle ya da iptal et'); return; }
+    if (!$('noteRow').hidden && $('noteText').value.trim()) {
+      addNote();
+      if (!$('noteRow').hidden) return;
+    }
     const data = new FormData(form());
     if (!String(data.get('title')).trim()) {
       toast('Şarkı adı gerekli');
@@ -1163,6 +1250,11 @@ const Editor = (() => {
     $('btnAddImage').onclick = () => $('imageFile').click();
     $('imageFile').onchange = addImages;
     $('btnConvert').onclick = convertAll;
+    $('btnNote').onclick = () => showNoteRow($('noteRow').hidden);
+    $('btnNoteAdd').onclick = addNote;
+    $('noteText').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addNote(); }
+    });
     $('btnUndoConvert').onclick = () => {
       field('lyrics').value = beforeConvert;
       if (guessedKey && field('key').value === guessedKey) field('key').value = '';
@@ -1592,7 +1684,7 @@ const Stage = (() => {
     $('stTitle').textContent = song.title;
     const key = Music.transposeChord(song.key, steps);
     $('stKey').textContent = key || (steps > 0 ? `+${steps}` : steps || 'Ton');
-    $('stStrip').textContent = [song.title, key, song.rhythm, '▾'].filter(Boolean).join(' · ');
+    $('stStrip').textContent = [song.title, Store.settings.chords && key, song.rhythm, '▾'].filter(Boolean).join(' · ');
     $('stSub').textContent = [
       song.rhythm,
       song.bpm && `${song.bpm} BPM`,
@@ -1614,6 +1706,8 @@ const Stage = (() => {
 
     renderKarar();
     $('btnSaveKey').hidden = !steps;
+    // Ton kutusu (− Am +) yalnızca akorlar açıkken
+    document.querySelector('.transpose').hidden = !Store.settings.chords;
     $('stListen').hidden = !song.referenceUrl;
     if (song.referenceUrl) $('stListen').href = song.referenceUrl; else $('stListen').removeAttribute('href');
     $('btnPrev').disabled = index <= 0;
@@ -1622,10 +1716,10 @@ const Stage = (() => {
   };
 
   const applySettings = () => {
-    const { fontSize, showChords } = Store.settings;
+    const { fontSize, chords } = Store.settings;
     document.documentElement.style.setProperty('--lyric-size', fontSize + 'px');
-    $('stLyrics').classList.toggle('hide-chords', !showChords && !editingChords);
-    $('btnChords').setAttribute('aria-pressed', String(showChords));
+    $('stLyrics').classList.toggle('hide-chords', !chords && !editingChords);
+    $('btnChords').setAttribute('aria-pressed', String(chords));
   };
 
   const POPS = [['btnFont', 'popFont'], ['btnMore', 'popMore'], ['stKey', 'popKey'], ['btnKarar', 'popKarar']];
@@ -1900,8 +1994,11 @@ const Stage = (() => {
     if (!section) return;
     Scroller.stop();
     sectionLine = index;
-    const [, rep = '', text = ''] = section.note.match(/^(×\d+)?(?:\s*·\s*)?(.*)$/);
+    const note = Music.isNote(section);
+    const [, rep = '', text = ''] = note ? [null, '', section.note] : section.note.match(/^(×\d+)?(?:\s*·\s*)?(.*)$/);
     repeat = rep;
+    $('sectionDialog').querySelector('.repeats').hidden = note;
+    $('sectionText').maxLength = note ? 120 : 60;
     $('sectionTitle').textContent = section.label;
     $('sectionText').value = text;
     showRepeat();
@@ -1976,9 +2073,11 @@ const Stage = (() => {
       if (!e.target.closest('.pop-wrap, #popKey, #stKey, #btnKarar, #popKarar')) showPop();
     });
     $('btnChords').onclick = () => {
-      Store.settings.showChords = !Store.settings.showChords;
+      Store.settings.chords = !Store.settings.chords;
+      if (!Store.settings.chords) offsets.delete(currentId);
       Store.save();
-      applySettings();
+      showPop();
+      render();
     };
     $('btnFontDown').onclick = () => zoom(-1);
     $('btnFontUp').onclick = () => zoom(1);

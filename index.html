@@ -113,7 +113,7 @@
           <button type="button" id="btnUp" class="btn" aria-label="Yarım ses tiz">+</button>
           <button type="button" id="btnSaveKey" class="btn accent" title="Tonu kaydet" aria-label="Tonu kaydet" hidden>✓</button>
         </div>
-        <button type="button" id="btnChords" class="btn" aria-pressed="true">Akor</button>
+        <button type="button" id="btnChords" class="btn" aria-pressed="false">Akor</button>
         <div class="pop-wrap">
           <button type="button" id="btnFont" class="btn" aria-label="Yazı boyutu" aria-expanded="false">Aa</button>
           <div id="popFont" class="pop" hidden>
@@ -122,7 +122,6 @@
           </div>
         </div>
         <a id="stListen" class="btn" data-icon="headphones" target="_blank" rel="noopener noreferrer" hidden>Dinle</a>
-        <button type="button" id="btnPlayed" class="btn" data-icon="check">Çalındı İşaretle</button>
       </div>
       <div id="popKey" class="pop column key-pop" hidden></div>
     </header>
@@ -133,6 +132,7 @@
         <p id="stNotes" class="stage-notes" hidden></p>
         <div id="stImages" class="stage-images"></div>
         <div id="stLyrics" class="lyrics"></div>
+        <button type="button" id="btnPlayed" class="btn wide" data-icon="check">Çalındı İşaretle</button>
       </article>
     </div>
 
@@ -206,8 +206,13 @@
           <textarea name="lyrics" rows="12" spellcheck="false" placeholder="[Am]Akoru hecenin [G]önüne yaz&#10;[Nakarat]"></textarea>
         </label>
         <div class="convert">
+          <button type="button" id="btnNote" class="btn" data-icon="plus">Not Ekle</button>
           <button type="button" id="btnConvert" class="btn">Akorları çevir</button>
           <button type="button" id="btnUndoConvert" class="btn" hidden data-icon="undo">Geri al</button>
+        </div>
+        <div id="noteRow" class="note-row" hidden>
+          <input id="noteText" maxlength="120" placeholder="Örn: davul girer" aria-label="Not metni">
+          <button type="button" id="btnNoteAdd" class="btn accent">Ekle</button>
         </div>
         <label>Varsayılan kaydırma hızı: <b id="formSpeedVal"></b>
           <input name="scrollSpeed" type="range" min="1" max="10" step="1">
