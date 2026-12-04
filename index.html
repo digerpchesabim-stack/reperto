@@ -231,6 +231,20 @@
     </form>
   </dialog>
 
+  <!-- ============ ŞARKI MENÜSÜ ============ -->
+  <dialog id="cardDialog">
+    <header class="dlg-head">
+      <h3 id="cardTitle"></h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="dlg-body">
+      <div id="songMenuLists"></div>
+      <button type="button" id="btnCardNewList" class="btn" data-icon="plus">Yeni Liste</button>
+      <button type="button" id="btnCardEdit" class="btn" data-icon="edit">Düzenle</button>
+      <button type="button" id="btnCardDelete" class="btn danger">Sil</button>
+    </div>
+  </dialog>
+
   <!-- ============ BÖLÜM NOTU ============ -->
   <dialog id="sectionDialog">
     <form id="sectionForm" method="dialog">

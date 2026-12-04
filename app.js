@@ -820,7 +820,7 @@ const Store = (() => {
 
 /* ================= Library (arama, çipler, liste) ================= */
 const Library = (() => {
-  const { $, el, fold } = Util;
+  const { $, el, fold, toast } = Util;
   let category = ''; // '' = Tümü
   let tone = null;   // karar sesi (0-11), null = tüm tonlar
 
@@ -871,6 +871,78 @@ const Library = (() => {
     return { snippet: (line || '').trim() };
   };
 
+  /* ---- Şarkı menüsü: uzun basma veya ⋯ ---- */
+  let menuId = null;
+  let held = false; // uzun basmadan sonraki tıklama şarkıyı açmasın
+
+  const renderMenuLists = () => {
+    const song = Store.get(menuId);
+    $('songMenuLists').replaceChildren(...Store.categories.map((name) => {
+      const label = el('label', 'check-row');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.checked = song.categories.includes(name);
+      box.onchange = () => {
+        const current = Store.get(menuId);
+        const others = current.categories.filter((c) => c !== name);
+        Store.upsert({ ...current, categories: box.checked ? [...others, name] : others });
+        render();
+      };
+      label.append(box, el('span', '', name));
+      return label;
+    }));
+  };
+
+  const openMenu = (id) => {
+    const song = Store.get(id);
+    if (!song || $('cardDialog').open) return;
+    menuId = id;
+    $('cardTitle').textContent = song.title;
+    renderMenuLists();
+    $('cardDialog').showModal();
+  };
+
+  const longPress = (btn, id) => {
+    let timer = 0;
+    let x = 0;
+    let y = 0;
+    const cancel = () => clearTimeout(timer);
+    const fire = () => { cancel(); held = true; openMenu(id); };
+    btn.addEventListener('pointerdown', (e) => {
+      cancel();
+      held = false;
+      if (e.button) return;
+      x = e.clientX;
+      y = e.clientY;
+      timer = setTimeout(fire, 500);
+    });
+    btn.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((type) => btn.addEventListener(type, cancel));
+    btn.addEventListener('contextmenu', (e) => { e.preventDefault(); fire(); });
+  };
+
+  const initMenu = () => {
+    const dialog = $('cardDialog');
+    dialog.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => dialog.close(); });
+    $('btnCardNewList').onclick = () => {
+      const name = Store.addCategory(prompt('Yeni liste / setlist adı:') || '');
+      if (!name) return;
+      const song = Store.get(menuId);
+      Store.upsert({ ...song, categories: [...song.categories.filter((c) => c !== name), name] });
+      renderMenuLists();
+      render();
+    };
+    $('btnCardEdit').onclick = () => { dialog.close(); Editor.open(menuId); };
+    $('btnCardDelete').onclick = () => {
+      if (!confirm(`"${Store.get(menuId).title}" silinsin mi?`)) return;
+      dialog.close();
+      Store.remove(menuId);
+      Store.pruneImages();
+      render();
+      toast('Silindi');
+    };
+  };
+
   const card = (song, snippet) => {
     const li = el('li', 'song-item');
     const btn = el('button', 'card');
@@ -882,7 +954,11 @@ const Library = (() => {
     badges.append(el('span', 'badge key', song.key), el('span', 'badge', song.rhythm), el('span', 'badge played', Plays.ago(song)));
     main.append(badges);
     btn.append(main);
-    btn.onclick = () => Stage.open(song.id);
+    btn.onclick = (e) => {
+      if (held && e.detail) { held = false; return; }
+      Stage.open(song.id);
+    };
+    longPress(btn, song.id);
     li.append(btn);
     if (song.referenceUrl) {
       const link = el('a', 'btn listen');
@@ -893,6 +969,12 @@ const Library = (() => {
       link.append(UI.icon('headphones'), 'Dinle');
       li.append(link);
     }
+    const more = el('button', 'btn card-more');
+    more.type = 'button';
+    more.setAttribute('aria-label', `${song.title}: seçenekler`);
+    more.append(UI.icon('more'));
+    more.onclick = () => openMenu(song.id);
+    li.append(more);
     return li;
   };
 
@@ -951,6 +1033,7 @@ const Library = (() => {
   const render = () => { renderChips(); renderList(); };
 
   const init = () => {
+    initMenu();
     $('search').addEventListener('input', renderList);
     $('sort').value = Store.settings.sort;
     $('sort').onchange = (e) => { Store.settings.sort = e.target.value; Store.save(); renderList(); };
