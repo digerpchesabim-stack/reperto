@@ -1522,6 +1522,68 @@ const Stage = (() => {
   const isOpen = () => currentId !== null;
   const offset = () => offsets.get(currentId) || 0;
 
+  /* ---- Karar sesi ---- */
+  const NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
+  let following = false; // çalan ses karar sesi mi (karar değişince o da değişir)
+
+  const kararBase = (song) => Karar.parse(song.startKey) || Karar.parse(song.key);
+
+  // Ekrandaki karar: geçici transpoze dahil, 0-11 ya da null
+  const kararNote = () => {
+    const base = kararBase(Store.get(currentId));
+    return base ? (base.pc + offset() + 120) % 12 : null;
+  };
+
+  const toneNote = () => (typeof Tone !== 'undefined' ? Tone.note : -1);
+
+  const syncTone = () => {
+    if (!currentId || !Store.get(currentId)) { following = false; return; }
+    const on = toneNote() >= 0 && toneNote() === kararNote();
+    if (!on) following = false;
+    $('btnKararTone').setAttribute('aria-pressed', String(on));
+  };
+
+  const renderKarar = () => {
+    const pc = kararNote();
+    $('kararName').textContent = Karar.LABELS.find(([value]) => value === pc)?.[1] || 'Seç';
+    $('btnKararTone').disabled = pc === null;
+    if (following && toneNote() >= 0 && pc !== null && toneNote() !== pc) withTools((t) => t.toggleNote(pc));
+    syncTone();
+  };
+
+  const playKarar = () => {
+    const pc = kararNote();
+    if (pc === null) return;
+    following = toneNote() !== pc;
+    withTools((t) => t.toggleNote(pc));
+  };
+
+  // Seçilen ses ekranda görünen karardır; transpoze varsa orijinal tona çevrilip saklanır
+  const setKarar = (pc) => {
+    const song = Store.get(currentId);
+    const minor = kararBase(song)?.minor ? 'm' : '';
+    const startKey = pc === null ? '' : NOTES[(pc - offset() + 120) % 12] + minor;
+    if (!Store.upsert({ ...song, startKey })) return;
+    showPop();
+    render();
+    toast(pc === null ? 'Karar, şarkının tonundan alınacak' : 'Karar sesi kaydedildi');
+  };
+
+  const fillKararPop = () => {
+    const button = (text, pc, className) => {
+      const b = Util.el('button', `btn ${className}`, text);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(pc !== null && pc === kararNote()));
+      b.onclick = () => setKarar(pc);
+      return b;
+    };
+    const order = [9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+    $('popKarar').replaceChildren(
+      ...order.map((pc) => button(Karar.LABELS.find(([v]) => v === pc)[1], pc, '')),
+      button('Tondan al', null, 'wide'),
+    );
+  };
+
   const render = () => {
     const song = Store.get(currentId);
     const steps = offset();
@@ -1550,6 +1612,7 @@ const Stage = (() => {
       box.replaceChildren(...song.images.map((id) => Images.element(id)));
     }
 
+    renderKarar();
     $('btnSaveKey').hidden = !steps;
     $('stListen').hidden = !song.referenceUrl;
     if (song.referenceUrl) $('stListen').href = song.referenceUrl; else $('stListen').removeAttribute('href');
@@ -1565,7 +1628,7 @@ const Stage = (() => {
     $('btnChords').setAttribute('aria-pressed', String(showChords));
   };
 
-  const POPS = [['btnFont', 'popFont'], ['btnMore', 'popMore'], ['stKey', 'popKey']];
+  const POPS = [['btnFont', 'popFont'], ['btnMore', 'popMore'], ['stKey', 'popKey'], ['btnKarar', 'popKarar']];
 
   const showPop = (openId) => {
     POPS.forEach(([button, pop]) => {
@@ -1898,17 +1961,19 @@ const Stage = (() => {
     $('btnUp').onclick = () => transpose(1);
     $('btnSaveKey').onclick = saveKey;
     $('btnPlayed').onclick = markPlayed;
+    $('btnKararTone').onclick = playKarar;
     $('stStrip').onclick = () => setCompact(false);
     POPS.forEach(([button, pop]) => {
       $(button).onclick = () => {
         const opening = $(pop).hidden;
         if (opening && pop === 'popKey') fillKeyPop();
+        if (opening && pop === 'popKarar') fillKararPop();
         showPop(opening ? pop : undefined);
       };
     });
     // Dışarı dokununca açılır kutular kapanır
     document.addEventListener('pointerdown', (e) => {
-      if (!e.target.closest('.pop-wrap, #popKey, #stKey')) showPop();
+      if (!e.target.closest('.pop-wrap, #popKey, #stKey, #btnKarar, #popKarar')) showPop();
     });
     $('btnChords').onclick = () => {
       Store.settings.showChords = !Store.settings.showChords;
@@ -1941,7 +2006,7 @@ const Stage = (() => {
     history.replaceState(null, '');
   };
 
-  return { init, open, close, refresh };
+  return { init, open, close, refresh, syncTone };
 })();
 
 /* ================= Transfer (dışa / içe aktar) ================= */

@@ -271,6 +271,7 @@ const Tone = (() => {
   return {
     VOICES, toggle, stop, frequency,
     get playing() { return current >= 0; },
+    get note() { return current; },
     get voice() { return voice; },
     set voice(v) { if (VOICES[v] && v !== voice) { voice = v; restart(); } },
     get octave() { return octave; },
@@ -397,7 +398,12 @@ const Tools = (() => {
     const active = Metronome.running || Tone.playing;
     document.querySelectorAll('.tools-open').forEach((b) => b.classList.toggle('running', active));
     $('btnToneOff').disabled = !Tone.playing;
+    $('notes').querySelectorAll('button').forEach((n, i) => n.setAttribute('aria-pressed', String(i === Tone.note)));
+    Stage.syncTone();
   };
+
+  // Aynı sese ikinci kez basmak susturur
+  const toggleNote = (note) => { Tone.toggle(note); showRunning(); };
 
   const showMetronome = () => {
     $('bpmValue').textContent = Metronome.bpm;
@@ -454,7 +460,6 @@ const Tools = (() => {
 
   const stopTone = () => {
     Tone.stop();
-    $('notes').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
     showRunning();
   };
 
@@ -507,11 +512,7 @@ const Tools = (() => {
       const b = el('button', 'btn', name);
       b.type = 'button';
       b.setAttribute('aria-pressed', 'false');
-      b.onclick = () => {
-        const playing = Tone.toggle(i);
-        $('notes').querySelectorAll('button').forEach((n, j) => n.setAttribute('aria-pressed', String(j === playing)));
-        showRunning();
-      };
+      b.onclick = () => toggleNote(i);
       return b;
     }));
     initTone();
@@ -550,5 +551,5 @@ const Tools = (() => {
     showMetronome();
   };
 
-  return { init, useSong, close };
+  return { init, useSong, close, toggleNote };
 })();

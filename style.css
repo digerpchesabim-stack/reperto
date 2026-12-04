@@ -684,3 +684,32 @@ a.btn { color: var(--text-primary); text-decoration: none; }
 .plays { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
 .plays li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .plays .btn { background: transparent; border-color: transparent; }
+
+/* ---------- Sahne: karar sesi ---------- */
+.karar-row { position: relative; flex-basis: 100%; display: flex; gap: 8px; }
+@media (min-width: 800px) { .karar-row { order: 3; } }
+#btnKarar { flex: 1; min-height: 52px; font-size: 1rem; color: var(--text-secondary); background: var(--chord-bg); border-color: var(--chord-color); }
+#kararName { font-size: 1.5rem; color: var(--chord-color); white-space: nowrap; }
+#btnKararTone { flex: none; width: 52px; height: 52px; padding: 0; border-radius: 50%; border: 2px solid var(--chord-color); background: var(--chord-bg); }
+#btnKararTone .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--chord-color); pointer-events: none; }
+#btnKararTone[aria-pressed="true"] { background: var(--chord-color); }
+#btnKararTone[aria-pressed="true"] .dot { background: var(--bg-main); animation: karar-pulse 1s ease-in-out infinite alternate; }
+@keyframes karar-pulse { to { transform: scale(.6); } }
+.karar-pop { top: calc(100% + 4px); left: 0; right: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 55vh; overflow-y: auto; }
+.karar-pop .btn { justify-content: center; padding-inline: 4px; }
+.karar-pop .btn[aria-pressed="true"] { color: var(--chord-color); border-color: var(--chord-color); background: var(--chord-bg); font-weight: 700; }
+.karar-pop .wide { grid-column: 1 / -1; }
+/* Kaydırırken karar sesi görünür kalır */
+.stage.compact .stage-top { display: flex; padding-bottom: 6px; }
+.stage.compact .stage-top > :not(.karar-row) { display: none; }
+.stage.compact #btnKarar, .stage.compact #btnKararTone { min-height: 42px; height: 42px; }
+.stage.compact #btnKararTone { width: 42px; }
+.chord-edit .karar-row { display: none; }
+@media (max-height: 480px) {
+  #btnKarar, #btnKararTone { min-height: 40px; height: 40px; }
+  #btnKararTone { width: 40px; }
+  #kararName { font-size: 1.15rem; }
+  .karar-pop { grid-template-columns: repeat(4, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { #btnKararTone .dot { animation: none !important; } }
+.stage.compact .stage-strip { padding-top: 4px; }
