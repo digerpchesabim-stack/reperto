@@ -179,7 +179,7 @@
         <label>Şarkı Adı *<input name="title" required maxlength="120"></label>
         <label>Sanatçı / Yöre<input name="artist" maxlength="120"></label>
         <div class="grid">
-          <label>Ton<input name="key" maxlength="12" placeholder="Am"></label>
+          <div class="key-field"><label>Ton<input name="key" maxlength="12" placeholder="Am"></label><button type="button" id="btnFindKey" class="btn">Tonu Bul</button></div>
           <label>Karar tonu<input name="startKey" maxlength="12" placeholder="Boşsa Ton"></label>
           <label>Usul<input name="rhythm" maxlength="12" placeholder="4/4" list="rhythms"></label>
           <label>BPM<input name="bpm" type="number" min="20" max="400" inputmode="numeric"></label>
@@ -246,6 +246,18 @@
   </dialog>
 
   <!-- ============ BÖLÜM NOTU ============ -->
+  <dialog id="keyDialog">
+    <form method="dialog">
+      <header class="dlg-head"><h3>Ton değişiyor</h3></header>
+      <div class="dlg-body key-choices">
+        <p id="keyQuestion"></p>
+        <button class="btn wide accent" value="chords">Akorları da çevir</button>
+        <button class="btn wide" value="label">Yalnızca tonu düzelt</button>
+        <button class="btn wide" value="">Vazgeç</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="sectionDialog">
     <form id="sectionForm" method="dialog">
       <header class="dlg-head">

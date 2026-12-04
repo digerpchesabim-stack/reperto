@@ -42,25 +42,105 @@ const Util = (() => {
 const Music = (() => {
   const NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
   const BASE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-  const CHORD = /^([A-G][#b]?)((?:maj|min|dim|aug|sus|add|alt|m|M|[0-9]|#|b|\+|-|°|ø|\(|\)|,|\/(?=[0-9]))*)(?:\/([A-G][#b]?))?$/;
+  // Kök + nitelik (m, maj7, sus4, add9, dim, °, ø, Δ, 7b5, 6/9, (no3)…) + isteğe bağlı bas
+  const CHORD = /^([A-G][#b♯♭]?)((?:maj|Maj|MAJ|min|dim|aug|sus|add|alt|omit|no|m|M|[0-9]|#|b|♯|♭|\+|-|–|°|º|ø|Δ|△|\^|\(|\)|,|\/(?=[0-9]|add|maj|[#b♯♭][0-9]))*)(?:\/([A-G][#b♯♭]?))?$/;
   const TOKEN = /\[([^\[\]]*)\]/g;
+  const FLATS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const SHARPS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
   const isChord = (s) => CHORD.test(s.trim());
 
-  const shiftNote = (note, steps) => {
-    const acc = note[1] === '#' ? 1 : note[1] === 'b' ? -1 : 0;
-    return NOTES[(BASE[note[0]] + acc + steps + 120) % 12];
+  // ♯ ♭ Δ ve uzun tireleri standart yazıma çevirir
+  const clean = (chord) => chord.replace(/♯/g, '#').replace(/♭/g, 'b')
+    .replace(/[Δ△](?=maj|Maj)/g, '').replace(/(maj|Maj)?[Δ△^]/g, 'maj').replace(/[–—]/g, '-');
+
+  // Solfej akor: "Lam" -> "Am", "Sibm" -> "Bbm", "Do#m" -> "C#m". Akor değilse null.
+  const SOLFEGE = /^(Do|Re|Mi|Fa|Sol|La|Si)([#b♯♭]?)((?:maj|min|dim|aug|sus|add|m|[0-9]|\([^()]*\))*)(?:\/(Do|Re|Mi|Fa|Sol|La|Si|[A-G])([#b♯♭]?))?$/;
+  const LETTERS = { Do: 'C', Re: 'D', Mi: 'E', Fa: 'F', Sol: 'G', La: 'A', Si: 'B' };
+  const fromSolfege = (text) => {
+    const m = text.match(SOLFEGE);
+    if (!m) return null;
+    const chord = clean(LETTERS[m[1]] + m[2] + m[3] + (m[4] ? `/${LETTERS[m[4]] || m[4]}${m[5]}` : ''));
+    return { chord, suffixed: Boolean(m[2] || m[3] || m[4]) };
   };
+
+  const pitch = (note) => {
+    const acc = /[#♯]/.test(note[1] || '') ? 1 : /[b♭]/.test(note[1] || '') ? -1 : 0;
+    return (BASE[note[0]] + acc + 12) % 12;
+  };
+
+  // Ton donanımına göre yazım: Fa, Si♭, Mi♭… tonlarında bemol; Mi, La, Si… tonlarında diyez
+  const flatsFor = (pc, minor) => (minor ? [0, 2, 3, 5, 7, 10] : [1, 3, 5, 8, 10]).includes(pc);
+  // flats verilmezse karışık, en yaygın yazım kullanılır
+  const noteName = (pc, flats) => (flats === undefined ? NOTES : flats ? FLATS : SHARPS)[((pc % 12) + 12) % 12];
 
   // Akor değilse (örn. "Nakarat", "Hicaz") aynen döner
-  const transposeChord = (chord, steps) => {
+  const transposeChord = (chord, steps, flats) => {
     const m = steps % 12 && chord.trim().match(CHORD);
     if (!m) return chord;
-    return shiftNote(m[1], steps) + m[2] + (m[3] ? '/' + shiftNote(m[3], steps) : '');
+    const shift = (note) => noteName(pitch(note) + steps + 120, flats);
+    return shift(m[1]) + m[2] + (m[3] ? '/' + shift(m[3]) : '');
   };
 
-  const transposeLyrics = (lyrics, steps) =>
-    lyrics.replace(TOKEN, (_, c) => `[${transposeChord(c, steps)}]`);
+  const transposeLyrics = (lyrics, steps, flats) =>
+    lyrics.replace(TOKEN, (_, c) => `[${transposeChord(c, steps, flats)}]`);
+
+  const chordsIn = (lyrics) => [...lyrics.matchAll(TOKEN)].map((m) => m[1].trim()).filter(isChord);
+
+  const quality = (rest) => {
+    if (/^(dim|°|º|ø)|^m7?[(]?b5/.test(rest)) return 'dim';
+    if (/^(m(?!aj)|min|-|–)/.test(rest)) return 'min';
+    if (/^(sus|5)/.test(rest)) return 'open';
+    return 'maj';
+  };
+
+  /* Şarkının tonu: 24 tonun dizi uyumu + karar (son) akoru, nakarat sonu ve ilk akor ağırlığı */
+  const detectKey = (lyrics) => {
+    const all = [];
+    let chorusLast = null;
+    let inChorus = false;
+    lyrics.split('\n').forEach((line) => {
+      const section = line.trim().match(/^\[([^\[\]]*)\]$/);
+      if (section && !isChord(section[1])) {
+        if (!/^not(\||$)/i.test(section[1])) inChorus = /nakarat|chorus/i.test(section[1]);
+        return;
+      }
+      chordsIn(line).forEach((c) => {
+        const m = c.match(CHORD);
+        const chord = { pc: pitch(m[1]), q: quality(m[2]) };
+        all.push(chord);
+        if (inChorus) chorusLast = chord;
+      });
+    });
+    if (!all.length) return '';
+    const SCALES = {
+      maj: { 0: 'maj', 2: 'min', 4: 'min', 5: 'maj', 7: 'maj', 9: 'min', 11: 'dim' },
+      min: { 0: 'min', 2: 'dim', 3: 'maj', 5: 'min', 7: 'min', 8: 'maj', 10: 'maj' },
+    };
+    let best = null;
+    ['min', 'maj'].forEach((mode) => {
+      for (let tonic = 0; tonic < 12; tonic++) {
+        const is = (chord) => chord && chord.pc === tonic && (chord.q === mode || chord.q === 'open');
+        let fit = 0;
+        let home = 0;
+        all.forEach((chord) => {
+          const degree = (chord.pc - tonic + 12) % 12;
+          const expected = SCALES[mode][degree];
+          // Minörde majör beşli (armonik minör) tam uyum sayılır
+          if (expected && (chord.q === expected || chord.q === 'open' || (mode === 'min' && degree === 7))) fit += 1;
+          else if (expected) fit += 0.4;
+          if (is(chord)) home += 1;
+        });
+        const score = (fit + home * 0.3) / all.length
+          + (is(all[all.length - 1]) ? 0.6 : 0)
+          + (is(chorusLast) ? 0.25 : 0)
+          + (is(all[0]) ? 0.2 : 0);
+        if (!best || score > best.score) best = { score, tonic, mode };
+      }
+    });
+    const minor = best.mode === 'min';
+    return noteName(best.tonic, flatsFor(best.tonic, minor)) + (minor ? 'm' : '');
+  };
 
   const plainText = (lyrics) => lyrics.replace(TOKEN, (_, c) => (isChord(c) ? '' : c.replace(/^not(\||$)/i, '').replace('|', ' ')));
 
@@ -127,7 +207,7 @@ const Music = (() => {
     return lines.join('\n');
   };
 
-  const renderLyrics = (container, lyrics, steps) => {
+  const renderLyrics = (container, lyrics, steps, flats) => {
     const frag = document.createDocumentFragment();
     let chorus = false;
     let blanks = []; // nakarat sonundaki boş satırlar çizgisiz kalır
@@ -196,7 +276,7 @@ const Music = (() => {
           if (!hasChord) { word.append(text); return; }
           const seg = Util.el('span', 'seg');
           seg.append(
-            Util.el('span', 'ch', chord ? transposeChord(chord, steps) : ''),
+            Util.el('span', 'ch', chord ? transposeChord(chord, steps, flats) : ''),
             Util.el('span', 'tx', text || ' ')
           );
           word.append(seg);
@@ -209,7 +289,7 @@ const Music = (() => {
     container.replaceChildren(frag);
   };
 
-  return { isChord, transposeChord, transposeLyrics, plainText, parseSection, isNote, setSectionNote, renderLyrics };
+  return { isChord, clean, fromSolfege, pitch, flatsFor, noteName, chordsIn, detectKey, transposeChord, transposeLyrics, plainText, parseSection, isNote, setSectionNote, renderLyrics };
 })();
 
 /* ================= Karar (başlangıç tonu) ================= */
@@ -235,17 +315,62 @@ const Karar = (() => {
 
   const of = (song) => parse(song.startKey || song.key)?.pc ?? null;
 
-  // Transpoze: akor yazımı aynen kayar, "Re Minör" gibi yazım harfe çevrilir
-  const shift = (value, steps) => {
-    if (!value || !(steps % 12)) return value;
-    if (Music.isChord(value)) return Music.transposeChord(value, steps);
+  // Bir tonu kaydırınca oluşacak tonun yazım tercihi (ton okunamazsa undefined)
+  const flatsAfter = (value, steps) => {
     const found = parse(value);
-    if (!found) return value;
-    const note = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'][(found.pc + steps + 120) % 12];
-    return note + (found.minor ? 'm' : '');
+    if (!found) return undefined;
+    const pc = (found.pc + steps + 120) % 12;
+    return Music.flatsFor(pc, found.minor);
   };
 
-  return { LABELS, parse, of, shift };
+  // Transpoze: "Re Minör" gibi yazım harfe çevrilir; ton değilse aynen kalır
+  const shift = (value, steps, flats) => {
+    if (!value || !(steps % 12)) return value;
+    const found = parse(value);
+    const spelling = flats ?? flatsAfter(value, steps);
+    if (Music.isChord(value)) return Music.transposeChord(value, steps, spelling);
+    if (!found) return value;
+    return Music.noteName(found.pc + steps + 120, spelling) + (found.minor ? 'm' : '');
+  };
+
+  // İki ses arasındaki en kısa aralık (-5 … +6)
+  const interval = (from, to) => ((to - from + 17) % 12) - 5;
+
+  /* Kalıcı transpoze. İlk ton ve akorlar aynen saklanır (origin); hesap hep onlardan yapılır.
+     Ton, karar ya da akorlar başka bir yolla değişirse origin geçersiz olur. */
+  const stamp = (song) => JSON.stringify([song.key || '', song.startKey || '', ...Music.chordsIn(song.lyrics || '')]);
+  const originOf = (song) => (song.origin && song.origin.now === stamp(song) ? song.origin : null);
+  const seal = (song) => (song.origin ? { ...song, origin: { ...song.origin, now: stamp(song) } } : song);
+
+  const withChords = (lyrics, chords) => {
+    let i = 0;
+    return lyrics.replace(/\[([^\[\]]*)\]/g, (all, c) => (Music.isChord(c) ? `[${chords[i++] ?? c.trim()}]` : all));
+  };
+
+  const restoreSong = (song) => {
+    const origin = originOf(song);
+    if (!origin) return song;
+    const { key, startKey, chords } = origin;
+    return { ...song, key, startKey, lyrics: withChords(song.lyrics, chords), origin: null };
+  };
+
+  const transposeSong = (song, steps, flats) => {
+    if (!(steps % 12)) return song;
+    const origin = originOf(song)
+      || { steps: 0, key: song.key || '', startKey: song.startKey || '', chords: Music.chordsIn(song.lyrics) };
+    const total = (origin.steps + steps + 120) % 12;
+    if (!total) return restoreSong(seal({ ...song, origin }));
+    const spelling = flats ?? flatsAfter(origin.key || origin.startKey, total);
+    return seal({
+      ...song,
+      key: shift(origin.key, total, spelling),
+      startKey: shift(origin.startKey, total, spelling),
+      lyrics: withChords(song.lyrics, origin.chords.map((c) => Music.transposeChord(c, total, spelling))),
+      origin: { ...origin, steps: total },
+    });
+  };
+
+  return { LABELS, parse, of, shift, interval, flatsAfter, originOf, seal, transposeSong, restoreSong };
 })();
 
 /* ================= Plays (çalınma geçmişi, referans linki) ================= */
@@ -287,7 +412,77 @@ const Plays = (() => {
 
 /* ================= ChordSheet (akoru üst satırda olan metni çevirir) ================= */
 const ChordSheet = (() => {
-  const FILLER = /^(\||-|–|\/|\(?[x×]\d+\)?)$/i;
+  // Akor satırında bulunabilen ama akor olmayan parçalar
+  const KEEP = /^(\|+:?|:?\|+:?|[(\[]\s*(?:[x×]\s*\d+|\d+\s*[x×])\s*[)\]]|[x×]\d+|\d+[x×]|%|N\.?C\.?)$/i;
+  const REPEATS = /[(\[]\s*(?:[x×]\s*\d+|\d+\s*[x×])\s*[)\]]|\S+/gi;
+  const DROP = /^([-–—\/,.:;*~_→>()\[\]{}]+)$/;
+  const LABELS = 'intro|giriş|giris|nakarat|chorus|ara saz|ara|saz|solo|köprü|bridge|final|outro|verse|kıta';
+  const LABELLED = new RegExp(`^\\s*(${LABELS})(?:\\s*\\d+)?\\s*(?:[:：]|(?=\\|))\\s*(.+)$`);
+
+  // "Am/Dm" iki akordur; "C/G", "D/F#", "Am7/E" bas notalı tek akordur
+  const twoChords = (text) => {
+    const parts = text.split('/');
+    if (parts.length < 2 || !parts.every(Music.isChord)) return false;
+    if (parts.slice(1).some((p) => !/^[A-G][#b♯♭]?$/.test(p))) return !/^\d/.test(parts[1]);
+    // "G/C", "C/F": yalın majör akorun dörtlüsü bas sayılmaz
+    return parts.length > 2
+      || (/^[A-G][#b♯♭]?$/.test(parts[0]) && (Music.pitch(parts[1]) - Music.pitch(parts[0]) + 12) % 12 === 5);
+  };
+
+  /* Satırı akorlara ayırır. Akor satırı değilse null.
+     Tire, ölçü çizgisi, parantez ve tekrar işaretleri tanınır; sütun konumları korunur. */
+  const tokenize = (line) => {
+    const items = [];
+    let bare = 0;
+    let anchored = false;
+    let ok = true;
+    const add = (raw, col) => {
+      if (!raw || !ok) return;
+      if (KEEP.test(raw)) { items.push({ col, chord: false, text: raw }); return; }
+      if (DROP.test(raw)) return;
+      // Uçlardaki ayraçlar: "(Am)" "[Dm]" "-Am-" "|Am|" "D-" "Am,"
+      const lead = raw.match(/^[(\[{|\-–—\/,:~→>*]+/)?.[0].length || 0;
+      let text = raw.slice(lead).replace(/[\]}\-–—\/,.;:|~→>*]+$/, '');
+      while (text.endsWith(')') && (text.match(/\(/g) || []).length < (text.match(/\)/g) || []).length) {
+        text = text.slice(0, -1).replace(/[\-–—]+$/, '');
+      }
+      const at = col + lead;
+      if (Music.isChord(text) && !twoChords(text)) {
+        anchored = true;
+        items.push({ col: at, chord: true, text: Music.clean(text) });
+        return;
+      }
+      const so = Music.fromSolfege(text);
+      if (so) {
+        if (so.suffixed) anchored = true; else bare++;
+        items.push({ col: at, chord: true, text: so.chord });
+        return;
+      }
+      // Bitişik yazım: "Am-Dm-G", "Am/Dm/E7", "Am|Dm", "Am→Dm"
+      const separator = [/\)\s*\(|\]\[/, /[\-–—|,~→>]+/, /\/+/].find((s) => s.test(text));
+      if (!separator) { ok = false; return; }
+      let offset = 0;
+      text.split(new RegExp(`(${separator.source})`)).forEach((part, i) => {
+        if (i % 2 === 0) add(part, at + offset);
+        offset += part.length;
+      });
+    };
+    for (const m of line.matchAll(REPEATS)) add(m[0], m.index);
+    const found = items.filter((i) => i.chord);
+    const chords = found.length;
+    // "A...", "E, E, E", "E - E", "A, B, C" gibi ünlem ve sayımlar akor değildir
+    if (chords && found.every((i) => /^[A-G]$/.test(i.text)) && !line.includes('|')) {
+      // N.C. ve (x2) gibi işaretler hesaba katılmaz
+      const trimmed = line.replace(REPEATS, (t) => (KEEP.test(t) ? '' : t)).trim();
+      if (/[,.…]/.test(trimmed)) return null;
+      if (chords === 1 && /[-–—]/.test(trimmed)) return null;
+      if (chords > 1 && !/\s{2}/.test(trimmed) && found.every((i) => i.text === found[0].text)) return null;
+    }
+    // "La La La", "Do re mi" gibi sözler akor sayılmasın
+    if (bare && !anchored && !(chords > 1 && line.includes('|'))) return null;
+    return ok && chords ? items : null;
+  };
+
   const JUNK = /bedava-sitem|ücretsiz kayıt ol/i;
 
   const HEADING = /^(?:\d+\s*[.)]\s*)?(intro|giriş|kıta|nakarat|köprü|solo|ara|final|outro|verse|chorus|bridge)(\s*[\d:().×x-]*)$/;
@@ -299,15 +494,50 @@ const ChordSheet = (() => {
     return out;
   };
 
+  // Köşeli parantezli satır ancak her parantez bir akorsa akor satırıdır: "(Am) - [Dm]"
+  const bracketsOk = (line) => [...line.matchAll(/\[([^\[\]]*)\]/g)]
+    .every((m) => Music.isChord(m[1]) || Music.fromSolfege(m[1])?.suffixed || /^\s*([x×]\s*\d+|\d+\s*[x×])\s*$/i.test(m[1]));
+
   const isChordLine = (line) => {
-    const tokens = line.trim().split(/\s+/).filter(Boolean);
     // "E E E" gibi ünlemler akor sayılmaz
     if (/^([A-G])( \1)+$/.test(line.trim())) return false;
-    return tokens.some(Music.isChord) && tokens.every((t) => Music.isChord(t) || FILLER.test(t));
+    return bracketsOk(line) && tokenize(line) !== null;
   };
 
-  const chordsOf = (line) => [...line.matchAll(/\S+/g)]
-    .map((m) => ({ col: m.index, chord: Music.isChord(m[0]), text: Music.isChord(m[0]) ? `[${m[0]}]` : m[0] }));
+  // Zaten "[Am] [Dm]" biçimindeki satır yeniden yazılmaz
+  const isDone = (line) => /\[/.test(line)
+    && line.replace(/\[[^\[\]]*\]/g, ' ').split(/\s+/).every((t) => !t || KEEP.test(t))
+    && [...line.matchAll(/\[([^\[\]]*)\]/g)].every((m) => Music.isChord(m[1]) && Music.clean(m[1]) === m[1]);
+
+  const chordsOf = (line) => tokenize(line)
+    .map((i) => ({ col: i.col, chord: i.chord, text: i.chord ? `[${i.text}]` : i.text }));
+
+  // "Intro: Am - Dm" -> { label: 'Intro', rest: 'Am - Dm' } (başlık yazıldığı gibi kalır)
+  const labelled = (line) => {
+    const lower = line.toLocaleLowerCase('tr').replace(/^(\s*)ı(?=ntro)/, '$1i');
+    const m = lower.match(LABELLED);
+    if (!m) return null;
+    const rest = line.slice(line.length - m[2].length);
+    if (!isChordLine(rest)) return null;
+    const head = line.slice(0, line.length - m[2].length).replace(/[:：\s]+$/, '').trim().toLocaleLowerCase('tr').replace(/^ıntro/, 'intro');
+    // "intro" Türkçe büyük İ almasın
+    const first = /^intro/.test(head) ? 'I' : head.charAt(0).toLocaleUpperCase('tr');
+    return { label: first + head.slice(1), rest };
+  };
+
+  // Söz içindeki akorlar: "(Am)Sözler", "{Am}Sözler", "[Lam]Sözler" -> "[Am]Sözler"
+  // "(La) la la" gibi eşlik sözleri ve tek başına "(E)" olduğu gibi kalır.
+  const inline = (line) => line.replace(/\(([A-Z][^()\[\]{}\s]*)\)|\{([A-Z][^()\[\]{}\s]*)\}|\[([^\[\]]+)\]/g, (all, a, b, c, at) => {
+    const text = (a || b || c).trim();
+    if (Music.isChord(text)) {
+      const attached = /\p{L}/u.test(line[at + all.length] || '');
+      const others = /[({\[][A-G][#b♯♭]?(m|7|maj|sus|dim)/.test(line);
+      if (a && /^[A-G]$/.test(text) && !attached && !others) return all;
+      return `[${Music.clean(text)}]`;
+    }
+    const so = Music.fromSolfege(text);
+    return so && so.suffixed ? `[${so.chord}]` : all;
+  });
 
   const isLyric = (line) => {
     const text = (line || '').trim();
@@ -333,10 +563,11 @@ const ChordSheet = (() => {
     return [out.trim(), ...tail].join(' ');
   };
 
-  // count: çevrilen akor satırı sayısı (0 ise metin aynen döner)
+  // count: çevrilen satır sayısı (0 ise metin aynen döner)
   const convert = (input) => {
-    const lines = input.replace(/\r/g, '').replace(/ /g, ' ').split('\n').map(expandTabs);
-    if (!lines.some(isChordLine)) return { text: input, count: 0 };
+    const lines = input.replace(/\r/g, '').replace(/\u00a0/g, ' ').split('\n').map(expandTabs);
+    const changes = (l) => (isChordLine(l) && !isDone(l)) || labelled(l) || inline(l) !== l;
+    if (!lines.some(changes)) return { text: input, count: 0 };
 
     // Her satırın arasında boş satır olan (çift aralıklı) kopyalar
     const filled = lines.map((l, i) => (l.trim() ? i : -1)).filter((i) => i >= 0);
@@ -352,11 +583,22 @@ const ChordSheet = (() => {
       if (!line.trim()) { blanks++; continue; }
       if (out.length && blanks >= (spaced ? 2 : 1)) out.push('');
       blanks = 0;
-      if (!isChordLine(line)) { out.push(line.trimEnd()); continue; }
+      const head = labelled(line);
+      if (head) {
+        count++;
+        out.push(`[${head.label}]`, chordsOf(head.rest).map((c) => c.text).join(' '));
+        continue;
+      }
+      if (isDone(line) || !isChordLine(line)) {
+        const changed = inline(line);
+        if (changed !== line) count++;
+        out.push(changed.trimEnd());
+        continue;
+      }
       count++;
       let next = i + 1;
       if (spaced && !(lines[next] || '').trim()) next++;
-      if (isLyric(lines[next]) && !JUNK.test(lines[next])) {
+      if (isLyric(lines[next]) && !JUNK.test(lines[next]) && !labelled(lines[next]) && inline(lines[next]) === lines[next]) {
         out.push(mergePair(line, lines[next]));
         i = next;
       } else {
@@ -651,6 +893,21 @@ const Store = (() => {
     artist: str(s.artist, 120),
     key: str(s.key, 12),
     startKey: str(s.startKey, 12),
+    // Kalıcı transpozeden önceki ton ve akorlar (geri alabilmek için)
+    origin: s.origin && Array.isArray(s.origin.chords)
+      ? Karar.originOf({
+        key: str(s.key, 12),
+        startKey: str(s.startKey, 12),
+        lyrics: str(s.lyrics, MAX_LYRICS),
+        origin: {
+          steps: int(s.origin.steps, 0, 11, 0),
+          key: str(s.origin.key, 12),
+          startKey: str(s.origin.startKey, 12),
+          chords: s.origin.chords.slice(0, 2000).map((c) => str(c, 24)),
+          now: String(s.origin.now || ''),
+        },
+      })
+      : null,
     referenceUrl: Plays.link(s.referenceUrl),
     playHistory: Plays.clean(s.playHistory),
     rhythm: str(s.rhythm, 12),
@@ -1043,6 +1300,24 @@ const Library = (() => {
   return { init, render, order, get category() { return category; } };
 })();
 
+/* ================= KeyAsk (ton değişince ne yapılsın) ================= */
+// 'chords' = akorları da çevir, 'label' = yalnızca tonu düzelt, null = vazgeç
+const askKeyChange = (from, to, lyrics) => new Promise((resolve) => {
+  const dialog = Util.$('keyDialog');
+  const already = Karar.parse(Music.detectKey(lyrics))?.pc === Karar.parse(to)?.pc;
+  Util.$('keyQuestion').textContent = already
+    ? `Ton ${from} → ${to}. Akorlar zaten ${to} tonunda görünüyor; büyük olasılıkla yalnızca ton düzeltilmeli.`
+    : `Ton ${from} → ${to}. Akorlar ne olsun?`;
+  const [move, label] = [...dialog.querySelectorAll('button')];
+  move.classList.toggle('accent', !already);
+  label.classList.toggle('accent', already);
+  move.autofocus = !already;
+  label.autofocus = already;
+  dialog.returnValue = '';
+  dialog.addEventListener('close', () => resolve(dialog.returnValue || null), { once: true });
+  dialog.showModal();
+});
+
 /* ================= Editor (ekle / düzenle) ================= */
 const Editor = (() => {
   const { $, el, toast } = Util;
@@ -1137,8 +1412,32 @@ const Editor = (() => {
     if (result.text.length > Store.MAX_LYRICS) { toast('Sözler çok uzun, çevrilemedi'); return; }
     setUndo(box.value);
     box.value = result.text;
+    announce('Akorlar çevrildi, kontrol et');
     saveDraft();
-    toast('Akorlar çevrildi, kontrol et');
+  };
+
+  // Akor bulunduysa akorları aç, boş Ton alanını doldur ve bildir
+  const announce = (fallback) => {
+    const lyrics = field('lyrics').value;
+    const total = Music.chordsIn(lyrics).length;
+    if (!total) { if (fallback) toast(fallback); return false; }
+    Store.settings.chords = true;
+    Store.save();
+    if (!field('key').value.trim()) {
+      field('key').value = Music.detectKey(lyrics);
+      guessedKey = field('key').value;
+    }
+    toast(`${total} akor algılandı · Ton: ${field('key').value || '?'}`);
+    saveDraft();
+    return true;
+  };
+
+  const findKey = () => {
+    const found = Music.detectKey(ChordSheet.convert(field('lyrics').value).text);
+    if (!found) { toast('Sözlerde akor yok'); return; }
+    field('key').value = found;
+    saveDraft();
+    toast(`Bulunan ton: ${found}`);
   };
 
   // İmleç satır başındaysa not o satırın üstüne, değilse altına girer
@@ -1172,7 +1471,11 @@ const Editor = (() => {
   const onPaste = (event) => {
     const pasted = event.clipboardData?.getData('text/plain') || '';
     const result = ChordSheet.convert(pasted);
-    if (!result.count || !pasted.trim().includes('\n')) return;
+    if (!result.count || !pasted.trim().includes('\n')) {
+      // Zaten [Am] biçiminde yapıştırılan akorlar da algılansın
+      if (Music.chordsIn(pasted).length) setTimeout(() => announce(), 0);
+      return;
+    }
     const box = field('lyrics');
     const { value, selectionStart: a, selectionEnd: b } = box;
     if (value.length - (b - a) + result.text.length > Store.MAX_LYRICS) return;
@@ -1180,8 +1483,8 @@ const Editor = (() => {
     setUndo(value.slice(0, a) + pasted + value.slice(b));
     box.value = value.slice(0, a) + result.text + value.slice(b);
     box.selectionStart = box.selectionEnd = a + result.text.length;
+    announce();
     saveDraft();
-    toast('Akorlar otomatik çevrildi');
   };
 
   const readDraft = () => { try { return JSON.parse(localStorage.getItem(DRAFT)); } catch { return null; } };
@@ -1281,7 +1584,7 @@ const Editor = (() => {
       addNote();
       if (!$('noteRow').hidden) return;
     }
-    const data = new FormData(form());
+    let data = new FormData(form());
     if (!String(data.get('title')).trim()) {
       toast('Şarkı adı gerekli');
       field('title').focus();
@@ -1292,6 +1595,21 @@ const Editor = (() => {
       toast('Link geçersiz (örn. youtube.com/…)');
       field('referenceUrl').focus();
       return;
+    }
+    // Akorlu şarkının tonu değiştirildiyse akorlar da çevrilsin mi?
+    let steps = 0;
+    let moved = 0;
+    const from = editing && Karar.parse(editing.key);
+    const to = Karar.parse(data.get('key'));
+    if (from && to && from.pc !== to.pc && Music.chordsIn(String(data.get('lyrics'))).length) {
+      const mine = session;
+      busy = true;
+      const choice = await askKeyChange(editing.key, String(data.get('key')).trim(), String(data.get('lyrics')));
+      busy = false;
+      if (!choice || mine !== session || !$('songDialog').open) return;
+      moved = Karar.interval(from.pc, to.pc);
+      if (choice === 'chords') steps = moved;
+      data = new FormData(form());
     }
     busy = true;
     try {
@@ -1308,7 +1626,24 @@ const Editor = (() => {
     if (newList) categories.push(newList);
     const values = Object.fromEntries(['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'capo', 'notes', 'lyrics', 'scrollSpeed']
       .map((n) => [n, data.get(n)]));
-    const saved = Store.upsert({ ...(editing || {}), ...values, categories, images, playHistory: plays });
+    let song = { ...(editing || {}), ...values, categories, images, playHistory: plays };
+    if (moved) {
+      // Eski tonla aynı olan ve elle değiştirilmeyen karar sesi de tonla birlikte taşınır
+      const follows = values.startKey === editing.startKey && Karar.parse(editing.startKey)?.pc === from.pc;
+      // Kullanıcı bemol/diyez yazdıysa akorlar da öyle yazılır
+      const typed = String(values.key).trim().slice(1);
+      const flats = /^[b♭]/.test(typed) ? true : /^[#♯]/.test(typed) ? false : Karar.flatsAfter(values.key, 0);
+      const startKey = follows ? Karar.shift(editing.startKey, moved, flats) : values.startKey;
+      if (steps) {
+        const turned = Karar.transposeSong(
+          { ...editing, lyrics: String(values.lyrics) }, steps, flats,
+        );
+        song = Karar.seal({ ...song, lyrics: turned.lyrics, startKey, origin: turned.origin });
+      } else {
+        song = { ...song, startKey, origin: null };
+      }
+    }
+    const saved = Store.upsert(song);
     clearDraft();
     $('songDialog').close();
     Library.render();
@@ -1333,6 +1668,7 @@ const Editor = (() => {
     $('btnAddImage').onclick = () => $('imageFile').click();
     $('imageFile').onchange = addImages;
     $('btnConvert').onclick = convertAll;
+    $('btnFindKey').onclick = findKey;
     $('btnNote').onclick = () => showNoteRow($('noteRow').hidden);
     $('btnNoteAdd').onclick = addNote;
     $('noteText').addEventListener('keydown', (e) => {
@@ -1367,7 +1703,7 @@ const Editor = (() => {
     dialog.addEventListener('cancel', (e) => { if (!canClose()) e.preventDefault(); });
   };
 
-  return { init, open, addFiles, restore, append, insertText, get session() { return session; } };
+  return { init, open, addFiles, restore, append, announce, insertText, get session() { return session; } };
 })();
 
 /* ================= Ocr (ekran görüntüsünden söz ve akor) ================= */
@@ -1475,12 +1811,6 @@ const Ocr = (() => {
     return out.join('\n').trim();
   };
 
-  // En sık geçen ile ilk akor: ilk akor tonu belirler, o yoksa en sık geçen
-  const guessKey = (text) => {
-    const chords = [...text.matchAll(/\[([^\[\]]*)\]/g)].map((m) => m[1]).filter(Music.isChord);
-    return chords[0]?.match(/^[A-G][#b]?(m(?!aj))?/)?.[0] || '';
-  };
-
   const show = (text, percent) => {
     $('ocrStatus').hidden = text === null;
     $('btnOcrCancel').hidden = !job;
@@ -1523,7 +1853,9 @@ const Ocr = (() => {
       const { data } = await step(mine.worker.recognize(canvas));
       const text = data.lines?.length ? assemble(data.lines) : ChordSheet.convert(data.text || '').text.trim();
       if (!text) toast('Görselde yazı bulunamadı');
-      else if (Editor.insertText(text, guessKey(text))) toast('Sözler eklendi, kaydetmeden kontrol et');
+      else if (Editor.insertText(text, Music.detectKey(text))) {
+        if (!Editor.announce()) toast('Sözler eklendi, kaydetmeden kontrol et');
+      }
       else toast('Sözler çok uzun, sonu kesildi');
     } catch (error) {
       if (job === mine) {
@@ -1698,7 +2030,6 @@ const Stage = (() => {
   const offset = () => offsets.get(currentId) || 0;
 
   /* ---- Karar sesi ---- */
-  const NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
   let following = false; // çalan ses karar sesi mi (karar değişince o da değişir)
 
   const kararBase = (song) => Karar.parse(song.startKey) || Karar.parse(song.key);
@@ -1733,15 +2064,54 @@ const Stage = (() => {
     withTools((t) => t.toggleNote(pc));
   };
 
-  // Seçilen ses ekranda görünen karardır; transpoze varsa orijinal tona çevrilip saklanır
-  const setKarar = (pc) => {
-    const song = Store.get(currentId);
-    const minor = kararBase(song)?.minor ? 'm' : '';
-    const startKey = pc === null ? '' : NOTES[(pc - offset() + 120) % 12] + minor;
-    if (!Store.upsert({ ...song, startKey })) return;
+  // Seçilen ses ekranda görünen karardır. Akorlu şarkıda akorların da çevrilip çevrilmeyeceği sorulur.
+  const setKarar = async (pc) => {
+    const id = currentId;
+    let song = Store.get(id);
+    const base = kararBase(song);
+    const minor = base?.minor ? 'm' : '';
+    const name = (n) => Music.noteName(n + 120, Music.flatsFor((n + 12) % 12, Boolean(minor))) + minor;
+    const shown = kararNote();
+    showPop();
+    let choice = 'label';
+    if (pc !== null && shown !== null && pc !== shown && Music.chordsIn(song.lyrics).length) {
+      choice = await askKeyChange(name(shown), name(pc), song.lyrics);
+      if (!choice || currentId !== id) return;
+      song = Store.get(id);
+    }
+    if (choice === 'chords') {
+      const steps = offset() + Karar.interval(shown, pc);
+      const next = Karar.transposeSong(song, steps);
+      // Karar yalnızca "karar tonu"ndan geliyorsa seçilen adla yazılır
+      if (next.startKey || !next.key) next.startKey = name(pc);
+      if (!Store.upsert(Karar.seal(next))) return;
+      offsets.delete(id);
+      toast(`Akorlar ${name(pc)} tonuna çevrildi`);
+    } else {
+      const startKey = pc === null ? '' : name(pc - offset());
+      const next = { ...song, startKey };
+      // "Yalnızca tonu düzelt": Ton, karar ile uyuşuyorsa o da düzeltilir
+      if (pc !== null && shown !== null && pc !== shown && Music.chordsIn(song.lyrics).length
+        && Karar.parse(song.key)?.pc === base?.pc) next.key = Karar.shift(song.key, Karar.interval(shown, pc));
+      if (!Store.upsert(next)) return;
+      toast(pc === null ? 'Karar, şarkının tonundan alınacak' : 'Karar sesi kaydedildi');
+    }
+    render();
+  };
+
+  const restoreOriginal = () => {
+    if (!Store.upsert(Karar.restoreSong(Store.get(currentId)))) return;
+    offsets.delete(currentId);
     showPop();
     render();
-    toast(pc === null ? 'Karar, şarkının tonundan alınacak' : 'Karar sesi kaydedildi');
+    toast('Orijinal tona geri alındı');
+  };
+
+  const originalButton = () => {
+    const b = Util.el('button', 'btn wide', 'Orijinal tona geri al');
+    b.type = 'button';
+    b.onclick = restoreOriginal;
+    return b;
   };
 
   const fillKararPop = () => {
@@ -1756,6 +2126,7 @@ const Stage = (() => {
     $('popKarar').replaceChildren(
       ...order.map((pc) => button(Karar.LABELS.find(([v]) => v === pc)[1], pc, '')),
       button('Tondan al', null, 'wide'),
+      ...(Karar.originOf(Store.get(currentId)) ? [originalButton()] : []),
     );
   };
 
@@ -1765,7 +2136,7 @@ const Stage = (() => {
     const index = queue.indexOf(currentId);
 
     $('stTitle').textContent = song.title;
-    const key = Music.transposeChord(song.key, steps);
+    const key = Karar.shift(song.key, steps);
     $('stKey').textContent = key || (steps > 0 ? `+${steps}` : steps || 'Ton');
     $('stStrip').textContent = [song.title, Store.settings.chords && key, song.rhythm, '▾'].filter(Boolean).join(' · ');
     $('stSub').textContent = [
@@ -1779,7 +2150,7 @@ const Stage = (() => {
     $('stNotes').textContent = song.notes;
     $('stNotes').hidden = !song.notes;
     if (editingChords) ChordEditor.render($('stLyrics'), song.lyrics);
-    else Music.renderLyrics($('stLyrics'), song.lyrics, steps);
+    else Music.renderLyrics($('stLyrics'), song.lyrics, steps, Karar.flatsAfter(song.key || song.startKey, steps));
     // Görseller yalnızca değişince yeniden çizilir (kaydırma yeri bozulmasın)
     const box = $('stImages');
     if (box.dataset.ids !== song.images.join()) {
@@ -1956,6 +2327,8 @@ const Stage = (() => {
 
   const hide = () => {
     if (!isOpen()) return;
+    endTurn();
+    if ($('keyDialog').open) $('keyDialog').close();
     Scroller.stop();
     setEditing(false);
     withTools((t) => { t.close(); t.useSong(null); });
@@ -1979,11 +2352,71 @@ const Stage = (() => {
     if (history.state?.song) history.back();
   };
 
+  /* ---- Sayfa çevirme ---- */
+  let leaf = null;
+  const endTurn = () => {
+    leaf?.remove();
+    leaf = null;
+    $('stScroll').classList.remove('turn-in', 'turn-fade');
+  };
+
+  // İleri: eski sayfa sola doğru kalkar; geri: yeni sayfa soldan üstüne kapanır
+  const turn = (dir, change) => {
+    endTurn();
+    const box = $('stScroll');
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let old = null;
+    if (dir > 0 && !reduced) {
+      const page = box.querySelector('.sheet').cloneNode(true);
+      page.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+      page.style.marginTop = `${-box.scrollTop}px`;
+      old = Util.el('div', 'leaf');
+      old.setAttribute('aria-hidden', 'true');
+      old.inert = true;
+      old.style.top = `${box.offsetTop}px`;
+      old.style.height = `${box.offsetHeight}px`;
+      const inner = Util.el('div', 'leaf-page');
+      inner.append(page);
+      old.append(inner);
+    }
+    change();
+    if (old) {
+      leaf = old;
+      $('stageView').append(leaf);
+      leaf.firstChild.addEventListener('animationend', endTurn);
+    } else {
+      void box.offsetWidth; // animasyon yeniden başlasın
+      box.classList.add(reduced ? 'turn-fade' : 'turn-in');
+    }
+    clearTimeout(turn.timer);
+    turn.timer = setTimeout(endTurn, 700);
+  };
+
   const step = (dir) => {
     const id = queue[queue.indexOf(currentId) + dir];
     if (!id) return;
     history.replaceState({ song: id }, '');
-    load(id);
+    turn(dir, () => load(id));
+  };
+
+  /* Yatay kaydırma: sola = sonraki, sağa = önceki. Kenardan başlayan hareket telefonun "geri"sine bırakılır. */
+  const initSwipe = () => {
+    const box = $('stScroll');
+    let start = null;
+    box.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      const edge = t.clientX < 24 || t.clientX > window.innerWidth - 24;
+      start = e.touches.length === 1 && !edge && !editingChords ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    box.addEventListener('touchmove', (e) => { if (e.touches.length > 1) start = null; }, { passive: true });
+    box.addEventListener('touchcancel', () => { start = null; }, { passive: true });
+    box.addEventListener('touchend', (e) => {
+      if (!start || editingChords || (window.visualViewport?.scale || 1) > 1.05) return;
+      const dx = e.changedTouches[0].clientX - start.x;
+      const dy = e.changedTouches[0].clientY - start.y;
+      start = null;
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) step(dx < 0 ? 1 : -1);
+    }, { passive: true });
   };
 
   // Düzenleme veya içe aktarma sonrası ekranı tazele
@@ -2017,7 +2450,8 @@ const Stage = (() => {
       b.onclick = action;
       items.push(b);
     };
-    if (offset()) button('Orijinal tona dön', () => { offsets.delete(currentId); showPop(); render(); });
+    if (offset()) button('Geçici transpozeyi sıfırla', () => { offsets.delete(currentId); showPop(); render(); });
+    if (Karar.originOf(song)) items.push(originalButton());
     const name = Karar.LABELS.find(([value]) => value === pc)?.[1];
     items.push(Util.el('p', 'hint', name ? `Karar: ${name}` : 'Bu şarkıda ton yazılı değil.'));
     if (name) {
@@ -2049,8 +2483,9 @@ const Stage = (() => {
   const saveKey = () => {
     const song = Store.get(currentId);
     const steps = offset();
-    const key = Karar.shift(song.key, steps);
-    Store.upsert({ ...song, key, startKey: Karar.shift(song.startKey, steps), lyrics: Music.transposeLyrics(song.lyrics, steps) });
+    const next = Karar.transposeSong(song, steps);
+    const { key } = next;
+    Store.upsert(next);
     offsets.delete(currentId);
     render();
     toast(key ? `Yeni ton kaydedildi: ${key}` : 'Yeni ton kaydedildi');
@@ -2136,6 +2571,7 @@ const Stage = (() => {
     });
     initSection();
     initChordEdit();
+    initSwipe();
     $('btnBack').onclick = close;
     $('btnDown').onclick = () => transpose(-1);
     $('btnUp').onclick = () => transpose(1);

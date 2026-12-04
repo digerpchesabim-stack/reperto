@@ -739,3 +739,22 @@ a.btn { color: var(--text-primary); text-decoration: none; }
 #songMenuLists:empty { display: none; }
 .check-row { flex-direction: row; align-items: center; gap: 12px; min-height: 48px; border-bottom: 1px solid var(--border-color); color: var(--text-primary); font-size: 1rem; cursor: pointer; }
 .check-row input { width: 22px; height: 22px; min-height: 0; flex: none; accent-color: var(--accent-primary); }
+
+/* ---------- Ton ---------- */
+.key-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.key-field label { margin: 0; }
+.key-field .btn { min-height: 36px; font-size: .8rem; }
+.key-choices { display: flex; flex-direction: column; gap: 10px; }
+
+/* ---------- Sayfa çevirme ---------- */
+#stageView { overflow: hidden; }
+#stScroll { touch-action: pan-y pinch-zoom; }
+.leaf { position: absolute; left: 0; right: 0; z-index: 5; perspective: 1400px; pointer-events: none; }
+.leaf-page { position: relative; height: 100%; overflow: hidden; background: var(--bg-main); transform-origin: left center; backface-visibility: hidden; box-shadow: var(--shadow-card); animation: leaf-out .55s cubic-bezier(.45, .05, .35, 1) forwards; }
+.leaf-page::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 40%, var(--overlay)); animation: leaf-shade .55s ease-in forwards; }
+@keyframes leaf-out { to { transform: rotateY(-105deg); } }
+@keyframes leaf-shade { from { opacity: 0; } to { opacity: 1; } }
+.stage-scroll.turn-in { animation: leaf-in .5s ease-out; transform-origin: left center; }
+@keyframes leaf-in { from { transform: perspective(1400px) rotateY(-80deg); box-shadow: var(--shadow-card); opacity: .4; } to { transform: perspective(1400px) rotateY(0); opacity: 1; } }
+.stage-scroll.turn-fade { animation: leaf-fade .2s ease-out; }
+@keyframes leaf-fade { from { opacity: 0; } to { opacity: 1; } }

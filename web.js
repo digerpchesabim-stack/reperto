@@ -103,7 +103,7 @@ const Importer = (() => {
   const SHARE_CACHE = 'repertone-share';
   const NOISE = /^\s*(https?:\/\/\S+|www\.\S+)\s*$|bedava-sitem|ücretsiz kayıt ol/i;
 
-  // Paylaşılan/kopyalanan metni temizler, akorları çevirir, tonu ilk akordan tahmin eder
+  // Paylaşılan/kopyalanan metni temizler, akorları çevirir, tonu akorlardan tahmin eder
   const prepare = (raw) => {
     let text = String(raw || '').replace(/\r/g, '').split('\n').filter((l) => !NOISE.test(l)).join('\n');
     // Chrome seçili metni tırnak içinde paylaşır
@@ -111,15 +111,14 @@ const Importer = (() => {
     text = text.replace(/^(\s*\n)+/, '').trimEnd();
     if (text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1);
     text = ChordSheet.convert(text).text.replace(/\n{3,}/g, '\n\n').trimEnd().slice(0, Store.MAX_LYRICS);
-    const first = [...text.matchAll(/\[([^\[\]]*)\]/g)].map((m) => m[1]).find(Music.isChord);
-    const key = first?.match(/^[A-G][#b]?(m(?!aj))?/)?.[0] || '';
-    return { lyrics: text, key };
+    return { lyrics: text, key: Music.detectKey(text) };
   };
 
   const openForm = (values, files, keep) => {
     if (keep) Editor.append(values);
     else Editor.open(null, Library.category, values);
     if (files?.length) Editor.addFiles(files);
+    return Boolean(values.lyrics) && Editor.announce();
   };
 
   const fromClipboard = async () => {
@@ -127,8 +126,9 @@ const Importer = (() => {
     let raw = '';
     try { raw = await navigator.clipboard.readText(); } catch { /* izin yok */ }
     const values = prepare(raw);
-    openForm({ title, ...values });
-    toast(values.lyrics ? 'Panodaki metin eklendi, kontrol et' : 'Pano okunamadı: Sözler alanına uzun basıp yapıştır');
+    if (!openForm({ title, ...values })) {
+      toast(values.lyrics ? 'Panodaki metin eklendi, kontrol et' : 'Pano okunamadı: Sözler alanına uzun basıp yapıştır');
+    }
   };
 
   const fromShare = async (restored) => {

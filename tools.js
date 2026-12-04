@@ -496,9 +496,7 @@ const Tools = (() => {
   const open = () => {
     const song = songId && Store.get(songId);
     $('btnSaveTempo').hidden = !song;
-    const root = song?.key.match(/^[A-G][#b]?/)?.[0];
-    const alias = { Db: 'C#', 'D#': 'Eb', Gb: 'F#', 'G#': 'Ab', 'A#': 'Bb' };
-    const keyNote = root ? LETTERS.indexOf(alias[root] || root) : -1;
+    const keyNote = song && typeof Karar !== 'undefined' ? (Karar.of(song) ?? -1) : -1;
     $('notes').querySelectorAll('button').forEach((b, i) => b.classList.toggle('song-key', i === keyNote));
     showMetronome();
     $('toolsDialog').showModal();
