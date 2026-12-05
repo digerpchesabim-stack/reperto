@@ -883,6 +883,58 @@ const UI = (() => {
   return { icon, label, init, apply, THEMES: Object.keys(THEMES) };
 })();
 
+/* ================= Yalnız bu cihaza ait bilgiler =================
+   Ayrı anahtarlarda durur: eşitlemede silinmez, dışa aktarıma ve gruba girmez */
+const stored = (key, fallback) => {
+  const read = () => {
+    try { return JSON.parse(localStorage.getItem(key)) || fallback(); } catch { return fallback(); }
+  };
+  const write = (value) => {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
+  };
+  return { read, write };
+};
+
+// Kişisel not ve "Yeni / Güncellendi" işaretleri: { şarkıId: metin }
+const songMap = (key) => {
+  const box = stored(key, () => ({}));
+  return {
+    get: (id) => { const map = box.read(); return Object.hasOwn(map, id) ? String(map[id]) : ''; },
+    set: (id, value) => {
+      const map = box.read();
+      if (value) map[id] = value; else delete map[id];
+      return box.write(map);
+    },
+  };
+};
+const MyNotes = songMap('repertone_notes');
+const Marks = songMap('repertone_marks');
+
+const Trash = (() => {
+  const box = stored('repertone_trash', () => []);
+  const DAYS = 30;
+  const MAX_SIZE = 1000000;
+  const all = () => {
+    const list = box.read();
+    return (Array.isArray(list) ? list : []).filter((e) => e && Date.now() - e.at < DAYS * 864e5);
+  };
+  return {
+    DAYS,
+    all,
+    add: (entry) => {
+      const list = [{ ...entry, at: Date.now(), tid: Util.uid() }, ...all()].slice(0, 100);
+      while (list.length > 1 && JSON.stringify(list).length > MAX_SIZE) list.pop();
+      while (!box.write(list)) {
+        if (list.length === 1) return false;
+        list.pop();
+      }
+      return true;
+    },
+    drop: (tid) => box.write(all().filter((e) => e.tid !== tid)),
+    images: () => all().flatMap((e) => e.song?.images || []),
+  };
+})();
+
 /* ================= Store (localStorage) ================= */
 const Store = (() => {
   const KEY = 'reperto_v1';
@@ -967,6 +1019,7 @@ const Store = (() => {
         theme: UI.THEMES.includes(settings.theme) ? settings.theme : 'akustik-kafe',
         sort: ['default', 'stale', 'most', 'az'].includes(settings.sort) ? settings.sort : 'default',
         live: settings.live === true, // sahne modu
+        view: [2, 9].includes(settings.view) ? settings.view : 0, // akor görünümü: Si♭ +2, Mi♭ +9
       },
     };
   };
@@ -1021,7 +1074,7 @@ const Store = (() => {
   };
 
   const get = (id) => data.songs.find((s) => s.id === id);
-  const pruneImages = () => Images.prune(new Set(data.songs.flatMap((s) => s.images))).catch(() => {});
+  const pruneImages = () => Images.prune(new Set([...data.songs.flatMap((s) => s.images), ...Trash.images()])).catch(() => {});
 
   const byTitle = (a, b) => a.title.localeCompare(b.title, 'tr');
   // Özel sırası olan listede o sıra; sırada henüz olmayanlar ada göre sona
@@ -1092,7 +1145,38 @@ const Store = (() => {
     return save();
   };
 
-  const remove = (id) => { data.songs = data.songs.filter((s) => s.id !== id); syncOrders(); save(); };
+  const remove = (id) => {
+    const song = get(id);
+    if (!song) return false;
+    if (!Trash.add({ type: 'song', name: song.title, song })
+      && !confirm('Silinenler kutusuna yazılamadı (depolama dolu). Kalıcı olarak silinsin mi?')) return false;
+    data.songs = data.songs.filter((s) => s.id !== id);
+    syncOrders();
+    save();
+    return true;
+  };
+
+  // Silinenler kutusundan geri alma; kayıt başarısızsa girdi kutuda kalır
+  const restore = (entry) => {
+    if (entry.type === 'song') {
+      const current = get(entry.song.id);
+      if (!current) upsert(entry.song);
+      else {
+        // Şarkı eşitleme ya da içe aktarmayla geri gelmiş: görsel ve çalınma geçmişi eklenir
+        current.images = unique([...current.images, ...(entry.song.images || [])]);
+        current.playHistory = Plays.clean([...current.playHistory, ...(entry.song.playHistory || [])]);
+      }
+    } else {
+      const name = addCategory(entry.name);
+      if (!name) return false;
+      const ids = entry.ids.filter(get);
+      setCategorySongs(name, [...new Set([...list(name).map((s) => s.id), ...ids])]);
+      setOrder(name, [...ids, ...list(name).map((s) => s.id)]);
+    }
+    if (!save()) return false;
+    Trash.drop(entry.tid);
+    return true;
+  };
 
   const addCategory = (name) => {
     const clean = str(name, 40);
@@ -1105,6 +1189,8 @@ const Store = (() => {
   };
 
   const removeCategory = (name) => {
+    if (!Trash.add({ type: 'list', name, ids: list(name).map((s) => s.id) })
+      && !confirm('Silinenler kutusuna yazılamadı (depolama dolu). Liste kalıcı olarak silinsin mi?')) return;
     data.categories = data.categories.filter((c) => c !== name);
     data.songs.forEach((s) => {
       if (!s.categories.includes(name)) return;
@@ -1217,7 +1303,7 @@ const Store = (() => {
   };
 
   return {
-    onChange: null, syncTeamLibrary,
+    onChange: null, syncTeamLibrary, restore,
     KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get settings() { return data.settings; },
@@ -1354,7 +1440,7 @@ const Library = (() => {
       if (!Store.get(menuId)) { dialog.close(); return; }
       if (!confirm(`"${Store.get(menuId).title}" silinsin mi?`)) return;
       dialog.close();
-      Store.remove(menuId);
+      if (!Store.remove(menuId)) return;
       Store.pruneImages();
       render();
       toast('Silindi');
@@ -1509,6 +1595,9 @@ const Library = (() => {
       tag.title = song.categories.join(', ');
       badges.append(tag);
     }
+    const mark = Marks.get(song.id);
+    if (mark) badges.append(el('span', 'badge mark', mark === 'new' ? 'Yeni' : 'Güncellendi'));
+    if (MyNotes.get(song.id)) badges.append(el('span', 'badge', 'Notun var'));
     main.append(badges);
     // Ton karosu: uzun yazımlar ("Re Minör") harfe çevrilir
     const found = song.key.length > 4 ? Karar.parse(song.key) : null;
@@ -1641,6 +1730,7 @@ const Library = (() => {
     applyMode();
     render();
     toast(live ? 'Sahne modu: düzenleme kapalı' : 'Prova modu');
+    if (typeof Sync !== 'undefined') Sync.onMode();
     // Sahnedeyken gelen paylaşım şimdi açılır
     if (!live) Importer.resume();
   };
@@ -2056,7 +2146,7 @@ const Editor = (() => {
 
   const removeSong = () => {
     if (!editing || !confirm(`"${editing.title}" silinsin mi?`)) return;
-    Store.remove(editing.id);
+    if (!Store.remove(editing.id)) return;
     Store.pruneImages();
     $('songDialog').close();
     Stage.close();
@@ -2446,6 +2536,7 @@ const Stage = (() => {
   let undoStack = [];  // geri alma yığını
   let target = null;  // { line, pos } ya da { line, chord }
 
+  const VIEWS = { 0: 'Do', 2: 'Si♭', 9: 'Mi♭' };
   const isOpen = () => currentId !== null;
   const offset = () => offsets.get(currentId) || 0;
 
@@ -2586,14 +2677,21 @@ const Stage = (() => {
       song.bpm && `${song.bpm} BPM`,
       song.capo && `Capo ${song.capo}`,
       steps && `Transpoze ${steps > 0 ? '+' : ''}${steps}`,
+      Store.settings.chords && Store.settings.view && `Akorlar ${VIEWS[Store.settings.view]} çalgıya göre`,
       queue.length > 1 && `${index + 1}/${queue.length}`,
       song.artist,
     ].filter(Boolean).join(' · ');
     $('stNotes').textContent = song.notes;
     $('stNotes').hidden = !song.notes;
+    const mine = MyNotes.get(song.id);
+    $('stMyNote').textContent = mine ? `Notum: ${mine}` : '+ Kişisel not';
+    $('stMyNote').classList.toggle('empty', !mine);
     renderBack(song);
     if (editingChords) ChordEditor.render($('stLyrics'), song.lyrics);
-    else Music.renderLyrics($('stLyrics'), song.lyrics, steps, Karar.flatsAfter(song.key || song.startKey, steps));
+    else {
+      const shift = steps + Store.settings.view; // çalgı görünümü yalnızca akor yazımını kaydırır
+      Music.renderLyrics($('stLyrics'), song.lyrics, shift, Karar.flatsAfter(song.key || song.startKey, shift));
+    }
     // Görseller yalnızca değişince yeniden çizilir (kaydırma yeri bozulmasın)
     const box = $('stImages');
     if (box.dataset.ids !== song.images.join()) {
@@ -2617,6 +2715,10 @@ const Stage = (() => {
     document.documentElement.style.setProperty('--lyric-size', fontSize + 'px');
     $('stLyrics').classList.toggle('hide-chords', !chords && !editingChords);
     $('btnChords').setAttribute('aria-pressed', String(chords));
+    const { view } = Store.settings;
+    $('btnInstr').hidden = !chords;
+    $('btnInstr').textContent = `Çalgı: ${VIEWS[view]}`;
+    $('btnInstr').setAttribute('aria-label', `Akor görünümü: ${VIEWS[view]}. Değiştirmek için dokun`);
   };
 
   const POPS = [['btnFont', 'popFont'], ['btnMore', 'popMore'], ['stKey', 'popKey'], ['btnKarar', 'popKarar']];
@@ -2851,6 +2953,7 @@ const Stage = (() => {
     setEditing(false);
     withTools((t) => { t.close(); t.useSong(song); });
     currentId = id;
+    Marks.set(id, ''); // şarkı görüldü: Yeni / Güncellendi kalkar
     Scroller.speed = song.scrollSpeed;
     $('speed').value = Speed.toSlider(song.scrollSpeed);
     $('speedVal').textContent = song.scrollSpeed;
@@ -3153,6 +3256,20 @@ const Stage = (() => {
       showPop();
       render();
     };
+    $('btnInstr').onclick = () => {
+      Store.settings.view = { 0: 2, 2: 9, 9: 0 }[Store.settings.view];
+      Store.save(true);
+      render();
+      toast(Store.settings.view ? `Akorlar ${VIEWS[Store.settings.view]} çalgıya göre (yalnız bu telefonda)` : 'Akorlar konser tonunda');
+    };
+    $('stMyNote').onclick = () => {
+      const id = currentId;
+      Scroller.stop();
+      const text = prompt('Kişisel not (yalnız sen görürsün; boş bırakırsan silinir):', MyNotes.get(id));
+      if (text === null) return;
+      if (!MyNotes.set(id, text.trim().slice(0, 300))) { toast('Not kaydedilemedi'); return; }
+      if (currentId === id) render();
+    };
     $('btnFontDown').onclick = () => zoom(-1);
     $('btnFontUp').onclick = () => zoom(1);
     $('btnEdit').onclick = () => { Scroller.stop(); showPop(); Editor.open(currentId); };
@@ -3359,6 +3476,52 @@ const Transfer = (() => {
   return { init };
 })();
 
+/* ================= TrashBox (silinenler penceresi) ================= */
+const TrashBox = (() => {
+  const { $, el, toast } = Util;
+
+  const button = (className, text, action) => {
+    const b = el('button', className, text);
+    b.type = 'button';
+    b.onclick = action;
+    return b;
+  };
+
+  const render = () => {
+    const entries = Trash.all();
+    $('trashEmpty').hidden = Boolean(entries.length);
+    $('trashList').replaceChildren(...entries.map((entry) => {
+      const item = el('li', 'trash-item');
+      const when = new Date(entry.at).toLocaleDateString('tr', { day: 'numeric', month: 'long' });
+      const actions = el('div', 'trash-actions');
+      actions.append(
+        button('btn accent', 'Geri al', () => {
+          const ok = Store.restore(entry);
+          render();
+          Library.render();
+          if (ok) toast(`"${entry.name}" geri alındı`);
+        }),
+        button('btn danger', 'Kalıcı sil', () => {
+          if (!confirm(`"${entry.name}" kalıcı olarak silinsin mi? Geri alınamaz.`)) return;
+          Trash.drop(entry.tid);
+          Store.pruneImages();
+          render();
+        }),
+      );
+      item.append(el('b', '', entry.name), el('span', 'hint', `${entry.type === 'song' ? 'Şarkı' : 'Liste'} · ${when}`), actions);
+      return item;
+    }));
+  };
+
+  const init = () => {
+    const dialog = $('trashDialog');
+    dialog.querySelector('[data-close]').onclick = () => dialog.close();
+    $('btnTrash').onclick = () => { $('menuDialog').close(); render(); dialog.showModal(); };
+  };
+
+  return { init };
+})();
+
 /* ================= Başlat ================= */
 Store.load();
 UI.init();
@@ -3368,6 +3531,7 @@ Ocr.init();
 Stage.init();
 Transfer.init();
 BulkPicker.init();
+TrashBox.init();
 Library.render();
 // tools.js bu dosyadan sonra yüklenir
 document.addEventListener('DOMContentLoaded', () => withTools((t) => t.init()));

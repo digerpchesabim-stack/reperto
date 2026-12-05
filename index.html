@@ -90,6 +90,7 @@
         <button type="button" id="btnWebList" class="btn" data-icon="list" hidden>Burada listele</button>
       </div>
       <ul id="webResults" class="results"></ul>
+      <p id="libPending" class="pending" role="status" hidden>Gruptan güncelleme bekliyor · Provaya dönünce uygulanacak</p>
       <ul id="songList" class="song-list"></ul>
       <p id="emptyState" class="empty" hidden></p>
     </main>
@@ -133,6 +134,7 @@
           <div id="popFont" class="pop" hidden>
             <button type="button" id="btnFontDown" class="btn">A−</button>
             <button type="button" id="btnFontUp" class="btn">A+</button>
+            <button type="button" id="btnInstr" class="btn" hidden>Do</button>
           </div>
         </div>
         <a id="stListen" class="btn" data-icon="headphones" title="Dinle" target="_blank" rel="noopener noreferrer" hidden>Dinle</a>
@@ -143,6 +145,8 @@
     <div id="stScroll" class="stage-scroll" tabindex="-1">
       <article class="sheet">
         <p id="stNotes" class="stage-notes" hidden></p>
+        <p id="stPending" class="pending" role="status" hidden>Gruptan güncelleme bekliyor · Provaya dönünce uygulanacak</p>
+        <button type="button" id="stMyNote" class="stage-mynote empty"></button>
         <div id="stImages" class="stage-images"></div>
         <div id="stLyrics" class="lyrics"></div>
         <button type="button" id="btnPlayed" class="btn wide" data-icon="check">Çalındı İşaretle</button>
@@ -406,6 +410,7 @@
         <button type="button" id="btnTeamInvite" class="btn wide">Davet Bilgisini Kopyala</button>
         <button type="button" id="btnTeamLeave" class="btn wide danger">Gruptan Ayrıl</button>
       </div>
+      <button type="button" id="btnTrash" class="btn wide">Silinenler</button>
       <h4>Yedek ve paylaşım</h4>
       <button type="button" id="btnExport" class="btn wide" data-icon="download">Dışa Aktar (.json)</button>
       <button type="button" id="btnImport" class="btn wide" data-icon="upload">İçe Aktar (.json)</button>
@@ -415,6 +420,19 @@
       <label>Arama anahtarı (Tavily)<input id="searchKey" type="password" autocomplete="off" spellcheck="false" placeholder="tvly-…"></label>
       <p class="hint">Anahtar <a href="https://app.tavily.com" target="_blank" rel="noopener noreferrer">app.tavily.com</a> adresinden alınır; yalnızca bu telefonda saklanır.</p>
       </div>
+    </div>
+  </dialog>
+
+  <!-- ============ SİLİNENLER ============ -->
+  <dialog id="trashDialog">
+    <header class="dlg-head">
+      <h3>Silinenler</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="dlg-body">
+      <p class="hint">30 gün saklanır. Notlar ve silinenler yalnızca bu telefondadır.</p>
+      <p id="trashEmpty" class="hint">Kutu boş.</p>
+      <ul id="trashList" class="trash-list"></ul>
     </div>
   </dialog>
 

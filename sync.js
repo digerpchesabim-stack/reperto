@@ -24,6 +24,7 @@ const Sync = (() => {
   let generation = 0;   // gruptan ayrılınca bekleyen işler geçersiz olur
   let retryTimer = 0;
   let retryDelay = 3000;
+  let pending = null;   // üye: Sahne modundayken bekletilen grup verisi
 
   // Gönderme ve alma sırayla yapılır; eski veri yeniyi ezmesin
   let chain = Promise.resolve();
@@ -172,21 +173,58 @@ const Sync = (() => {
     return library;
   };
 
+  const onMode = () => {
+    const doc = pending;
+    if (Store.settings.live || !doc || !team()) return;
+    pending = null;
+    showPending();
+    receive(doc).catch(() => toast('Bekleyen güncelleme uygulanamadı'));
+  };
+
   // Üye: gelen repertuvarı cihaza işle (kurucunun hali geçerli)
   const receive = (doc) => inOrder(() => doReceive(doc));
+  const showPending = () => ['stPending', 'libPending'].forEach((id) => { $(id).hidden = !pending; });
+
+  // Sahne modunda ekran değişmesin: yeni veri Provaya dönünce işlenir
+  const held = (doc) => {
+    if (!Store.settings.live || !team().lastSync) return false;
+    pending = doc.iv === team().applied ? null : doc;
+    showPending();
+    return true;
+  };
+
+  const musicOf = () => new Map(Store.snapshot.songs.map((s) => [s.id,
+    JSON.stringify([s.title, s.artist, s.key, s.startKey, s.lyrics, s.notes, s.rhythm, s.bpm, s.capo])]));
+
   const doReceive = async (doc) => {
     const run = generation;
     const library = await open(doc);
-    if (run !== generation || isOwner()) return null;
+    if (run !== generation || isOwner() || held(doc)) return null;
+    pending = null;
+    showPending();
     const openId = Stage.currentId;
     const openSong = openId && JSON.stringify(Store.get(openId));
     const music = () => new Map(Store.snapshot.songs.map((s) => [s.id, `${s.key}\n${s.lyrics}`]));
     const before = music();
+    const seen = musicOf();
+    const first = !team().lastSync;
     const result = Store.syncTeamLibrary(library, team().state);
-    if (!result) return null;
+    if (!result) { // kaydedilemedi: bekleyen veri kaybolmasın
+      pending = doc;
+      showPending();
+      return null;
+    }
     const after = music();
     Stage.forget([...before.keys()].filter((id) => before.get(id) !== after.get(id)));
+    if (!first) {
+      const now = musicOf();
+      result.state.songIds.forEach((id) => {
+        if (id === openId || seen.get(id) === now.get(id)) return;
+        Marks.set(id, !seen.has(id) || Marks.get(id) === 'new' ? 'new' : 'changed');
+      });
+    }
     team().state = result.state;
+    team().applied = doc.iv;
     stamp(result.incoming);
     if (result.changed) {
       Library.render();
@@ -283,6 +321,8 @@ const Sync = (() => {
     connecting = null;
     failure = '';
     aesKey = null;
+    pending = null;
+    showPending();
   };
 
   const enter = async (create) => {
@@ -383,13 +423,29 @@ const Sync = (() => {
 
   const copyInvite = async () => {
     const { name, password } = team();
-    const text = `Repertone grup daveti\nGrup adı: ${name}\nŞifre: ${password}`;
+    // Bağlantıda şifre yoktur; yalnızca grup adını doldurur
+    const link = `${location.origin}${location.pathname}#davet=${encodeURIComponent(name)}`;
+    const text = `Repertone grup daveti\n${link}\nGrup adı: ${name}\nŞifre: ${password}`;
     try {
       await navigator.clipboard.writeText(text);
       toast('Davet bilgisi kopyalandı');
     } catch {
       prompt('Kopyala:', text);
     }
+  };
+
+  const openInvite = () => {
+    const match = location.hash.match(/^#davet=(.+)$/);
+    if (!match) return;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    let name = '';
+    try { name = decodeURIComponent(match[1]).slice(0, 40); } catch { return; }
+    if (team()) { toast(`Zaten "${team().name}" grubundasın; önce gruptan ayrıl`); return; }
+    if (Store.settings.live) { toast('Katılmak için Prova moduna geç, sonra daveti yeniden aç'); return; }
+    $('teamName').value = name;
+    if (!$('menuDialog').open) $('menuDialog').showModal();
+    $('teamName').scrollIntoView({ block: 'center' });
+    toast(config() ? 'Şifreyi yazıp "Katıl"a dokun' : 'Grup paylaşımı henüz kurulmadı');
   };
 
   const init = () => {
@@ -421,11 +477,13 @@ const Sync = (() => {
       if (team()?.room !== previous) { reset(); start(); }
       renderUI();
     });
+    window.addEventListener('hashchange', openInvite);
     renderUI();
     start();
+    openInvite();
   };
 
-  return { init, beforeReplace };
+  return { init, beforeReplace, onMode };
 })();
 
 Sync.init();
