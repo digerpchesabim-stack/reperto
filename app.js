@@ -1239,8 +1239,9 @@ const Store = (() => {
 
   /* Kurucunun repertuvarını işler: grup şarkıları, listeleri ve liste sıraları onunla aynı olur;
      üyenin kendi şarkıları, listeleri, görselleri ve çalınma geçmişi korunur.
-     previous = daha önce gruptan gelenler: { songIds, categories } */
-  const syncTeamLibrary = (raw, previous = {}) => {
+     previous = daha önce gruptan gelenler: { songIds, categories }
+     others = diğer grupların şarkıları: bu grup onları silemez */
+  const syncTeamLibrary = (raw, previous = {}, others = new Set()) => {
     const incoming = parseData(raw);
     const state = () => JSON.stringify([data.songs, data.categories,
       Object.keys(data.orders).sort().map((name) => [name, data.orders[name]])]);
@@ -1258,7 +1259,7 @@ const Store = (() => {
     const body = (s) => JSON.stringify(['title', 'artist', 'key', 'rhythm', 'bpm', 'capo', 'notes', 'lyrics', 'link'].map((n) => s[n]));
 
     // Gruptan silinen şarkıda üyenin görseli varsa şarkı onun kişisel şarkısı olarak kalır
-    data.songs = data.songs.filter((s) => !oldIds.has(s.id) || ids.has(s.id) || s.images.length);
+    data.songs = data.songs.filter((s) => !oldIds.has(s.id) || ids.has(s.id) || others.has(s.id) || s.images.length);
     data.songs.forEach((s) => {
       if (oldIds.has(s.id) && !ids.has(s.id)) s.categories = s.categories.filter((c) => !wasTeam.has(c) && !teamCategories.has(c));
     });
@@ -1280,7 +1281,9 @@ const Store = (() => {
     data.songs.forEach((s) => {
       if (!ids.has(s.id)) s.categories = s.categories.filter((c) => teamCategories.has(c) || !oldCategories.has(c));
     });
-    data.categories = unique([...incoming.categories, ...data.categories.filter(mineOnly)]);
+    data.categories = others.size // birden çok grup: çiplerin sırası her eşitlemede değişmesin
+      ? unique([...data.categories.filter((c) => teamCategories.has(c) || mineOnly(c)), ...incoming.categories])
+      : unique([...incoming.categories, ...data.categories.filter(mineOnly)]);
     // Grup listelerinde kurucunun sırası; üyenin o listeye eklediği kendi şarkısı sona
     teamCategories.forEach((name) => {
       if (incoming.orders[name]) data.orders[name] = [...incoming.orders[name]];
@@ -1297,13 +1300,30 @@ const Store = (() => {
     return { incoming, changed, state: { songIds: [...ids], categories: [...teamCategories] } };
   };
 
+  // Gruptan gelen tek şarkı: updatedAt korunur, görsel ve çalınma geçmişi cihazdaki kalır
+  const adopt = (song, categories = []) => {
+    const i = data.songs.findIndex((s) => s.id === song.id);
+    const mine = data.songs[i];
+    const clean = normalize({
+      ...song,
+      categories: unique([...(mine ? mine.categories : []), ...categories]),
+      images: mine ? mine.images : [],
+      playHistory: mine ? mine.playHistory : [],
+      scrollSpeed: mine ? mine.scrollSpeed : song.scrollSpeed,
+    });
+    if (mine) data.songs[i] = clean; else data.songs.push(clean);
+    data.categories = unique([...data.categories, ...clean.categories]);
+    syncOrders();
+    return save();
+  };
+
   const replace = (incoming) => {
     data = { ...incoming, settings: data.settings };
     save();
   };
 
   return {
-    onChange: null, syncTeamLibrary, restore,
+    onChange: null, syncTeamLibrary, restore, adopt,
     KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get settings() { return data.settings; },
@@ -1545,6 +1565,7 @@ const Library = (() => {
   const renderSetBar = (songs) => {
     $('setlistBar').hidden = !category;
     if (!category) return;
+    $('btnShareList').hidden = typeof Sync === 'undefined' || !Sync.canShare();
     const seconds = songs.reduce((sum, s) => sum + (s.duration || 0), 0);
     $('setInfo').textContent = `${songs.length} şarkı${seconds ? ` · ~${Math.max(1, Math.round(seconds / 60))} dk` : ''}`;
     const btn = $('btnReorder');
@@ -1773,6 +1794,7 @@ const Library = (() => {
     $('search').addEventListener('input', () => { reordering = false; renderList(); });
     $('btnReorder').onclick = toggleReorder;
     $('btnPick').onclick = () => BulkPicker.open(category);
+    $('btnShareList').onclick = () => Sync.shareList(category);
     $('sort').value = Store.settings.sort;
     const sorted = () => $('sort').parentElement.classList.toggle('on', Store.settings.sort !== 'default');
     $('sort').onchange = (e) => { Store.settings.sort = e.target.value; Store.save(); sorted(); renderList(); };
@@ -2953,6 +2975,7 @@ const Stage = (() => {
     setEditing(false);
     withTools((t) => { t.close(); t.useSong(song); });
     currentId = id;
+    if (typeof Sync !== 'undefined') Sync.onSong(id);
     Marks.set(id, ''); // şarkı görüldü: Yeni / Güncellendi kalkar
     Scroller.speed = song.scrollSpeed;
     $('speed').value = Speed.toSlider(song.scrollSpeed);
@@ -2994,6 +3017,15 @@ const Stage = (() => {
   const open = (id) => {
     history.pushState({ song: id }, '');
     show(id);
+  };
+
+  // Canlı takip: grup kurucusunun açtığı şarkıya geç
+  const follow = (id) => {
+    if (!Store.get(id) || id === currentId) return;
+    if (!isOpen()) { open(id); return; }
+    if (document.querySelector('dialog[open]')) return;
+    history.replaceState({ song: id }, '');
+    load(id);
   };
 
   const close = () => {
@@ -3298,7 +3330,7 @@ const Stage = (() => {
 
   const forget = (ids) => ids.forEach((id) => offsets.delete(id));
 
-  return { init, open, close, refresh, forget, syncTone, get currentId() { return currentId; } };
+  return { init, open, close, follow, refresh, forget, syncTone, get currentId() { return currentId; } };
 })();
 
 /* ================= BulkPicker (listeye toplu şarkı ekle/çıkar) ================= */

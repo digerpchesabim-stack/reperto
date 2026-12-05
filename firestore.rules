@@ -12,6 +12,9 @@ service cloud.firestore {
         && d.updatedAt is number
         && d.epoch is number;
     }
+    function secretDoc(d) {
+      return d.keys().hasOnly(['secret']) && d.secret is string && d.secret.size() >= 32 && d.secret.size() < 100;
+    }
 
     // Kişi rehberi: kodu bilen adı ve açık anahtarı okur; listeleme kapalıdır
     match /users/{code} {
@@ -24,13 +27,28 @@ service cloud.firestore {
       function mine() {
         return get(/databases/$(database)/documents/users/$(code)).data.uid == request.auth.uid;
       }
+      // Kurtarma dosyasındaki gizli değeri bilen yeni cihaz
+      function claimed() {
+        return exists(/databases/$(database)/documents/users/$(code)/claims/$(request.auth.uid));
+      }
 
       allow get: if signed();
       allow list: if false;
       allow create: if signed() && code.matches('^[A-HJ-NP-Z2-9]{8}$') && person(request.resource.data);
-      allow update: if signed() && resource.data.uid == request.auth.uid
+      allow update: if signed() && (resource.data.uid == request.auth.uid || claimed())
         && person(request.resource.data) && request.resource.data.pub == resource.data.pub;
       allow delete: if false;
+
+      match /private/recovery {
+        allow read: if false;
+        allow create, update: if signed() && mine() && secretDoc(request.resource.data);
+      }
+      match /claims/{uid} {
+        allow create, update: if signed() && uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['secret'])
+          && request.resource.data.secret == get(/databases/$(database)/documents/users/$(code)/private/recovery).data.secret;
+        allow delete: if signed() && uid == request.auth.uid;
+      }
 
       // Davetler: grubun kurucusu yazar, kodun sahibi görür
       match /invites/{team} {
@@ -53,6 +71,14 @@ service cloud.firestore {
       function member() {
         return exists(/databases/$(database)/documents/teams/$(team)/members/$(request.auth.uid));
       }
+      // Düzenleme yetkisi: kurucunun yazdığı kurala göre
+      function editor() {
+        return member()
+          && exists(/databases/$(database)/documents/teams/$(team)/policy/main)
+          && (get(/databases/$(database)/documents/teams/$(team)/policy/main).data.mode == 'all'
+            || (get(/databases/$(database)/documents/teams/$(team)/policy/main).data.mode == 'some'
+              && request.auth.uid in get(/databases/$(database)/documents/teams/$(team)/policy/main).data.editors));
+      }
 
       allow get: if signed() && resource != null && (resource.data.ownerUid == request.auth.uid || member());
       allow list: if false;
@@ -61,7 +87,28 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['ownerUid', 'ownerPub'])
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerPub is string && request.resource.data.ownerPub.size() < 200;
-      allow update, delete: if false;
+      // Yalnızca kurtarma: kurucu yeni cihaza geçer
+      allow update: if signed()
+        && exists(/databases/$(database)/documents/teams/$(team)/claims/$(request.auth.uid))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUid'])
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if false;
+
+      match /private/recovery {
+        allow read: if false;
+        allow create, update: if signed() && owner() && secretDoc(request.resource.data);
+      }
+      // Kurucunun şifreli grup kaydı (kurtarma için)
+      match /private/founder {
+        allow get: if signed() && owner();
+        allow create, update: if signed() && owner() && sealed(request.resource.data);
+      }
+      match /claims/{uid} {
+        allow create, update: if signed() && uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['secret'])
+          && request.resource.data.secret == get(/databases/$(database)/documents/teams/$(team)/private/recovery).data.secret;
+        allow delete: if signed() && uid == request.auth.uid;
+      }
 
       // Üyeye sarılmış grup anahtarı
       match /members/{uid} {
@@ -77,6 +124,37 @@ service cloud.firestore {
         allow get: if signed() && (member() || owner());
         allow create, update: if signed() && owner() && sealed(request.resource.data);
         allow delete: if false;
+      }
+
+      match /policy/main {
+        allow get: if signed() && (member() || owner());
+        allow create, update: if signed() && owner()
+          && request.resource.data.keys().hasOnly(['mode', 'editors'])
+          && request.resource.data.mode in ['owner', 'some', 'all']
+          && request.resource.data.editors is list && request.resource.data.editors.size() <= 30;
+      }
+
+      // Yetkili üyenin şarkı değişiklikleri (şarkı başına bir belge)
+      match /changes/{id} {
+        allow read: if signed() && (member() || owner());
+        allow create, update: if signed() && (owner() || editor()) && sealed(request.resource.data)
+          && request.resource.data.ciphertext.size() < 100000;
+        allow delete: if signed() && owner();
+      }
+
+      // Üyenin liste önerileri: kurucu onaylar
+      match /proposals/{id} {
+        allow read: if signed() && owner();
+        allow create, update: if signed() && member() && id.split('_')[0] == request.auth.uid
+          && sealed(request.resource.data) && request.resource.data.ciphertext.size() < 400000;
+        allow delete: if signed() && (owner() || id.split('_')[0] == request.auth.uid);
+      }
+
+      // Canlı takip
+      match /live/main {
+        allow get: if signed() && (member() || owner());
+        allow create, update: if signed() && owner() && sealed(request.resource.data)
+          && request.resource.data.ciphertext.size() < 1000;
       }
     }
   }

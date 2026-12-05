@@ -1,8 +1,8 @@
 'use strict';
 /* Çevrimdışı öncelik: önce önbellekten aç, arka planda güncelle.
    Yeni sürüm bir sonraki açılışta görünür. */
-const CACHE = 'reperto-shell-v29';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'tools.js', 'web.js', 'sync.js', 'manifest.webmanifest', 'icon.png'];
+const CACHE = 'reperto-shell-v30';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'tools.js', 'web.js', 'qr.js', 'sync.js', 'manifest.webmanifest', 'icon.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

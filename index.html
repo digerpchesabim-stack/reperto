@@ -78,6 +78,7 @@
         <div id="setlistBar" class="setlist-bar" hidden>
           <span id="setInfo"></span>
           <span class="edit-only set-actions">
+            <button type="button" id="btnShareList" class="btn" hidden>Grupla Paylaş</button>
             <button type="button" id="btnPick" class="btn" data-icon="plus">Şarkı Seç</button>
             <button type="button" id="btnReorder" class="btn" aria-pressed="false">⇅ Sırala</button>
           </span>
@@ -405,23 +406,22 @@
       <label>Adım<input id="meName" maxlength="40" autocomplete="name"></label>
       <button type="button" id="btnMeSave" class="btn wide">Adı Kaydet</button>
       <button type="button" id="btnMeCopy" class="btn wide" hidden>Kodumu Kopyala</button>
+      <button type="button" id="btnMeQr" class="btn wide" hidden>Kare Kodumu Göster</button>
+      <div id="qrBox" class="qr-box" hidden></div>
+      <details class="recovery">
+        <summary>Kurtarma</summary>
+        <p class="hint">Telefon değişirse kodunu ve gruplarını geri getirir. Dosyayı kimseyle paylaşma. Yeni grup kurunca ya da katılınca yeniden indir. Kişisel şarkıların için ayrıca Dışa Aktar kullan.</p>
+        <button type="button" id="btnRecoverySave" class="btn wide">Kurtarma Dosyası İndir</button>
+        <button type="button" id="btnRecoveryLoad" class="btn wide">Kurtarma Dosyasından Yükle</button>
+        <input type="file" id="recoveryFile" accept=".json,application/json" hidden>
+      </details>
       <h4>Grup paylaşımı</h4>
       <p id="teamNote" class="hint" hidden>Çalışması için Firebase kurulumu gerekiyor (henüz yapılmadı).</p>
+      <div id="teamList" class="dlg-group"></div>
       <div id="teamNew" class="dlg-group">
         <p class="hint">Bir gruba katılmak için kodunu grup kurucusuna gönder; davet ana ekranda görünür.</p>
         <label>Yeni grubun adı<input id="teamName" maxlength="40" autocomplete="off"></label>
         <button type="button" id="btnTeamCreate" class="btn wide accent">Grup Kur</button>
-      </div>
-      <div id="teamPanel" class="dlg-group" hidden>
-        <p class="team-head"><b id="teamTitle"></b><span id="teamRole" class="badge"></span></p>
-        <div id="teamMembers" class="dlg-group">
-          <label>Üyenin kodu<input id="memberCode" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M4-Q2XD"></label>
-          <button type="button" id="btnMemberAdd" class="btn wide">Üye Ekle</button>
-          <ul id="memberList" class="member-list"></ul>
-        </div>
-        <button type="button" id="btnSyncNow" class="btn wide accent">Şimdi Eşitle</button>
-        <p id="teamStatus" class="hint" role="status"></p>
-        <button type="button" id="btnTeamLeave" class="btn wide danger">Gruptan Ayrıl</button>
       </div>
       <button type="button" id="btnTrash" class="btn wide">Silinenler</button>
       <h4>Yedek ve paylaşım</h4>
@@ -434,6 +434,15 @@
       <p class="hint">Anahtar <a href="https://app.tavily.com" target="_blank" rel="noopener noreferrer">app.tavily.com</a> adresinden alınır; yalnızca bu telefonda saklanır.</p>
       </div>
     </div>
+  </dialog>
+
+  <!-- ============ LİSTEYİ GRUPLA PAYLAŞ ============ -->
+  <dialog id="shareDialog">
+    <header class="dlg-head">
+      <h3 id="shareTitle">Grupla Paylaş</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="dlg-body"><div id="shareGroups"></div></div>
   </dialog>
 
   <!-- ============ SİLİNENLER ============ -->
@@ -469,6 +478,7 @@
   <script src="app.js" defer></script>
   <script src="tools.js" defer></script>
   <script src="web.js" defer></script>
+  <script src="qr.js" defer></script>
   <script src="sync.js" defer></script>
 </body>
 </html>
