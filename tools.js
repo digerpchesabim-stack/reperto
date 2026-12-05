@@ -127,10 +127,10 @@ const Tone = (() => {
     return { node, gain };
   };
 
-  const vibrato = (ctx, targets, cents) => {
+  const vibrato = (ctx, targets, cents, rate = 5) => {
     const lfo = ctx.createOscillator();
     const depth = ctx.createGain();
-    lfo.frequency.value = 5;
+    lfo.frequency.value = rate;
     depth.gain.value = cents;
     lfo.connect(depth);
     targets.forEach((t) => depth.connect(t.node.detune));
@@ -169,21 +169,72 @@ const Tone = (() => {
     return part.node;
   });
 
-  // Her ses çaldığı kaynakları döndürür
+  const noise = (ctx, out, freq, level) => {
+    const buffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * level;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(filter(ctx, out, 'bandpass', freq));
+    source.start();
+    return source;
+  };
+
+  /* Üflemeli ve yaylılar: harmonik reçetesi + gövde rezonansı + vibrato + nefes/yay hışırtısı.
+     harmonics: 1., 2., 3. ... harmoniğin gücü; body: [Hz, dB]; cut: alçak geçiren (frekansın katı) */
+  const sustained = ({ harmonics, level, cut = 12, body, vib = 0, rate = 5, breath = 0, detune = [0] }) => (ctx, out, f) => {
+    let input = filter(ctx, out, 'lowpass', Math.min(f * cut, 9000));
+    if (body) {
+      const peak = filter(ctx, input, 'peaking', body[0]);
+      peak.gain.value = body[1];
+      input = peak;
+    }
+    const wave = ctx.createPeriodicWave(new Float32Array(harmonics.length + 1), Float32Array.from([0, ...harmonics]));
+    const parts = detune.map((cents) => {
+      const part = osc(ctx, input, 'sine', f, level, cents);
+      part.node.setPeriodicWave(wave);
+      return part;
+    });
+    const sources = parts.map((p) => p.node);
+    if (vib) sources.push(vibrato(ctx, parts, vib, rate));
+    if (breath) sources.push(noise(ctx, out, f * 2, breath));
+    return sources;
+  };
+
+  /* Telliler: mızrap/parmak vuruşu + durdurulana kadar süren tınlama */
+  const plucked = ({ pluck, partials, cut = 20, courses = [0] }) => (ctx, out, f) => {
+    const soft = filter(ctx, out, 'lowpass', Math.min(f * cut, 10000));
+    const strings = courses.map((cents) => {
+      const source = ctx.createBufferSource();
+      const level = ctx.createGain();
+      const { buffer, playbackRate } = pluckBuffer(ctx, f);
+      source.buffer = buffer;
+      source.playbackRate.value = playbackRate;
+      source.detune.value = cents;
+      level.gain.value = pluck / courses.length;
+      source.connect(level).connect(soft);
+      source.start();
+      return source;
+    });
+    return [...strings, ...held(ctx, out, f, partials)];
+  };
+
+  // Her ses çaldığı kaynakları döndürür; group: seçim kutusundaki başlık
   const VOICES = {
-    duz: { name: 'Düz ton', play: (ctx, out, f) => [osc(ctx, out, 'triangle', f, 0.6).node] },
+    duz: { name: 'Düz ton', group: 'Diğer', play: (ctx, out, f) => [osc(ctx, out, 'triangle', f, 0.6).node] },
     piyano: {
-      name: 'Piyano',
+      name: 'Piyano', group: 'Tuşlu',
       play: (ctx, out, f) => held(ctx, out, f,
         [[0.5, 0.26, 0.9], [0.22, 0.08, 0.6], [0.11, 0.035, 0.4], [0.06, 0.012, 0.3], [0.03, 0.005, 0.2]]),
     },
     org: {
-      name: 'Org',
+      name: 'Org', group: 'Tuşlu',
       play: (ctx, out, f) => [[1, 0.35], [2, 0.18], [3, 0.1], [4, 0.08], [6, 0.04]]
         .map(([n, level]) => osc(ctx, out, 'sine', f * n, level).node),
     },
     baglama: {
-      name: 'Bağlama / telli',
+      name: 'Bağlama', group: 'Telli',
       play: (ctx, out, f) => {
         // Mızrap vuruşu (tel benzetimi) + ardından süren tınlama
         const source = ctx.createBufferSource();
@@ -199,7 +250,7 @@ const Tone = (() => {
       },
     },
     ney: {
-      name: 'Ney / flüt',
+      name: 'Ney', group: 'Üflemeli', attack: 0.12,
       play: (ctx, out, f) => {
         const parts = [[1, 0.55], [2, 0.1], [3, 0.05]].map(([n, level]) => osc(ctx, out, 'sine', f * n, level));
         // Nefes hışırtısı
@@ -215,8 +266,69 @@ const Tone = (() => {
         return [...parts.map((p) => p.node), breath, vibrato(ctx, parts, 6)];
       },
     },
+    flut: {
+      name: 'Flüt', group: 'Üflemeli', attack: 0.07,
+      play: sustained({ harmonics: [1, 0.22, 0.09, 0.03], level: 0.55, vib: 9, rate: 5.2, breath: 0.07 }),
+    },
+    kaval: {
+      name: 'Kaval', group: 'Üflemeli', attack: 0.1,
+      play: sustained({ harmonics: [1, 0.55, 0.22, 0.12, 0.05], level: 0.5, cut: 6, vib: 7, rate: 4.5, breath: 0.2 }),
+    },
+    mey: {
+      name: 'Mey', group: 'Üflemeli', attack: 0.09,
+      play: sustained({ harmonics: [0.8, 1, 0.6, 0.42, 0.25, 0.14, 0.08], level: 0.42, cut: 5, body: [600, 6], vib: 18, rate: 4.8, breath: 0.05 }),
+    },
+    zurna: {
+      name: 'Zurna', group: 'Üflemeli', attack: 0.03,
+      play: sustained({ harmonics: [0.55, 0.8, 1, 0.9, 0.8, 0.65, 0.5, 0.4, 0.3, 0.22, 0.15, 0.1], level: 0.3, cut: 14, body: [1600, 8], vib: 12, rate: 5.5 }),
+    },
+    klarnet: {
+      name: 'Klarnet', group: 'Üflemeli', attack: 0.05,
+      play: sustained({ harmonics: [1, 0.03, 0.55, 0.03, 0.32, 0.02, 0.18, 0.01, 0.09], level: 0.45, cut: 10, vib: 6, breath: 0.03 }),
+    },
+    saksafon: {
+      name: 'Saksafon', group: 'Üflemeli', attack: 0.05,
+      play: sustained({ harmonics: [1, 0.72, 0.56, 0.42, 0.3, 0.2, 0.13, 0.08], level: 0.38, cut: 7, body: [850, 6], vib: 13, rate: 5, breath: 0.08 }),
+    },
+    trompet: {
+      name: 'Trompet', group: 'Üflemeli', attack: 0.035,
+      play: sustained({ harmonics: [0.7, 0.9, 1, 0.8, 0.6, 0.45, 0.3, 0.2, 0.12, 0.07], level: 0.33, cut: 9, body: [1200, 6], vib: 5, rate: 5.5 }),
+    },
+    gitar: {
+      name: 'Klasik gitar', group: 'Telli',
+      play: plucked({ pluck: 0.7, cut: 8, partials: [[0.3, 0.24, 0.5], [0.12, 0.07, 0.8], [0.07, 0.035, 0.6], [0.03, 0.012, 0.4]] }),
+    },
+    ud: {
+      name: 'Ud', group: 'Telli',
+      play: plucked({ pluck: 0.75, cut: 5, courses: [-3, 3], partials: [[0.24, 0.2, 0.4], [0.18, 0.13, 0.5], [0.08, 0.04, 0.4], [0.03, 0.01, 0.3]] }),
+    },
+    kanun: {
+      name: 'Kanun', group: 'Telli',
+      play: plucked({ pluck: 0.8, cut: 24, courses: [-4, 0, 4], partials: [[0.2, 0.18, 0.4], [0.14, 0.1, 0.9], [0.1, 0.06, 0.8], [0.09, 0.045, 0.7], [0.07, 0.03, 0.6]] }),
+    },
+    epiyano: {
+      name: 'Elektro piyano', group: 'Tuşlu',
+      play: (ctx, out, f) => held(ctx, out, f,
+        [[0.6, 0.36, 1.1], [0.08, 0.03, 0.5], [0.02, 0.006, 0.3], [0.18, 0.015, 0.18], [0.02, 0, 0.1], [0.07, 0.004, 0.08]]),
+    },
+    akordeon: {
+      name: 'Akordeon', group: 'Tuşlu', attack: 0.05,
+      play: sustained({ harmonics: [1, 0.55, 0.45, 0.28, 0.24, 0.16, 0.12, 0.09], level: 0.26, cut: 9, detune: [-5, 5] }),
+    },
+    keman: {
+      name: 'Keman', group: 'Yaylı', attack: 0.09,
+      play: sustained({ harmonics: [1, 0.55, 0.42, 0.3, 0.24, 0.18, 0.14, 0.1, 0.08, 0.06], level: 0.34, cut: 10, body: [2500, 6], vib: 15, rate: 5.6, breath: 0.03 }),
+    },
+    kemence: {
+      name: 'Kemençe', group: 'Yaylı', attack: 0.06,
+      play: sustained({ harmonics: [0.8, 0.75, 0.7, 0.55, 0.45, 0.35, 0.25, 0.18, 0.12, 0.08], level: 0.3, cut: 11, body: [1100, 9], vib: 18, rate: 6, breath: 0.04 }),
+    },
+    cello: {
+      name: 'Çello', group: 'Yaylı', attack: 0.12,
+      play: sustained({ harmonics: [1, 0.65, 0.4, 0.28, 0.18, 0.12, 0.07], level: 0.4, cut: 5, body: [400, 5], vib: 11, rate: 4.8, breath: 0.03 }),
+    },
     yayli: {
-      name: 'Yaylı',
+      name: 'Yaylı topluluk', group: 'Yaylı', attack: 0.12,
       play: (ctx, out, f) => {
         const soft = filter(ctx, out, 'lowpass', Math.min(f * 6, 5000));
         const parts = [-4, 4].map((cents) => osc(ctx, soft, 'sawtooth', f, 0.2, cents));
@@ -250,9 +362,8 @@ const Tone = (() => {
   const start = (note) => {
     stop();
     const ctx = AudioEngine();
-    const { play } = VOICES[voice];
+    const { play, attack = 0.01 } = VOICES[voice];
     master = ctx.createGain();
-    const attack = voice === 'yayli' || voice === 'ney' ? 0.12 : 0.01;
     master.gain.value = 0;
     master.gain.setTargetAtTime(0.7, ctx.currentTime, attack);
     master.connect(ctx.destination);
@@ -380,7 +491,12 @@ const Tools = (() => {
   };
 
   const initTone = () => {
-    $('voice').replaceChildren(...Object.entries(Tone.VOICES).map(([id, v]) => new Option(v.name, id)));
+    $('voice').replaceChildren(...['Üflemeli', 'Telli', 'Tuşlu', 'Yaylı', 'Diğer'].map((group) => {
+      const box = document.createElement('optgroup');
+      box.label = group;
+      box.append(...Object.entries(Tone.VOICES).filter(([, v]) => v.group === group).map(([id, v]) => new Option(v.name, id)));
+      return box;
+    }));
     try {
       const pref = JSON.parse(localStorage.getItem(PREF)) || {};
       Tone.voice = pref.voice;
