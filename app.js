@@ -1205,6 +1205,7 @@ const Library = (() => {
 
   const card = (song, snippet) => {
     const li = el('li', 'song-item');
+    li.dataset.id = song.id;
     const btn = el('button', 'card');
     btn.type = 'button';
     const main = el('span', 'card-main');
@@ -1312,6 +1313,21 @@ const Library = (() => {
 
   const render = () => { renderChips(); renderList(); };
 
+  /* Sahneden listeye dönüş: arama ve ton filtresi kalkar, gelinen şarkı ekrana getirilir */
+  const goTo = (name) => {
+    category = name;
+    tone = null;
+    tonesOpen = false;
+    $('search').value = '';
+  };
+  const reveal = (id) => {
+    $('chips').querySelector('.chip.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const item = [...$('songList').children].find((li) => li.dataset.id === id);
+    if (!item) return;
+    item.scrollIntoView({ block: 'center' });
+    item.querySelector('.card').focus({ preventScroll: true });
+  };
+
   /* ---- Prova / Sahne modu ---- */
   const HOLD_MS = 1000; // Sahneden yanlışlıkla çıkılmasın
   const applyMode = () => {
@@ -1371,7 +1387,7 @@ const Library = (() => {
     $('btnNew').onclick = () => Editor.open(null, category);
   };
 
-  return { init, render, order, get category() { return category; } };
+  return { init, render, order, goTo, reveal, get category() { return category; } };
 })();
 
 /* ================= KeyAsk (ton değişince ne yapılsın) ================= */
@@ -2216,6 +2232,29 @@ const Stage = (() => {
     );
   };
 
+  // Listenin içinden açıldıysa o liste; "Tümü"den açıldıysa şarkının listeleri; listesizse ana sayfa
+  const renderBack = (song) => {
+    const from = Library.category;
+    const names = from && song.categories.includes(from) ? [from] : song.categories;
+    $('stBack').replaceChildren(...(names.length ? names : ['']).map((name) => {
+      const btn = Util.el('button', 'btn wide');
+      btn.type = 'button';
+      UI.label(btn, name ? 'list' : 'back', name ? `Listeye Git: ${name}` : 'Ana Sayfa');
+      btn.onclick = () => backTo(name);
+      return btn;
+    }));
+  };
+
+  const backTo = (name) => {
+    const id = currentId;
+    Library.goTo(name);
+    // Geri dönüşte tarayıcı eski kaydırma yerini geri yükler; şarkı ondan sonra gösterilir
+    window.addEventListener('popstate', () => setTimeout(() => Library.reveal(id)), { once: true });
+    const back = Boolean(history.state?.song);
+    close();
+    if (!back) Library.reveal(id);
+  };
+
   const render = () => {
     const song = Store.get(currentId);
     const steps = offset();
@@ -2234,6 +2273,7 @@ const Stage = (() => {
     ].filter(Boolean).join(' · ');
     $('stNotes').textContent = song.notes;
     $('stNotes').hidden = !song.notes;
+    renderBack(song);
     if (editingChords) ChordEditor.render($('stLyrics'), song.lyrics);
     else Music.renderLyrics($('stLyrics'), song.lyrics, steps, Karar.flatsAfter(song.key || song.startKey, steps));
     // Görseller yalnızca değişince yeniden çizilir (kaydırma yeri bozulmasın)

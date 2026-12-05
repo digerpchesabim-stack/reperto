@@ -717,7 +717,9 @@ a.btn { color: var(--text-primary); text-decoration: none; }
 
 /* ---------- Sözlerin sonu ---------- */
 #btnPlayed { margin-top: 28px; min-height: 52px; }
-.chord-edit #btnPlayed { display: none; }
+.chord-edit #btnPlayed, .chord-edit .stage-back { display: none; }
+.stage-back { display: grid; gap: 10px; margin-top: 12px; }
+.stage-back .btn { min-height: 52px; box-shadow: var(--lift); overflow-wrap: anywhere; }
 
 /* ---------- Şarkı menüsü ---------- */
 .song-item .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
