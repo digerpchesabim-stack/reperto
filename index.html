@@ -75,6 +75,13 @@
         </div>
         <div id="tones" class="tones" role="group" aria-label="Ton filtresi" hidden></div>
         <nav id="chips" class="chips" aria-label="Setlistler"></nav>
+        <div id="setlistBar" class="setlist-bar" hidden>
+          <span id="setInfo"></span>
+          <span class="edit-only set-actions">
+            <button type="button" id="btnPick" class="btn" data-icon="plus">Şarkı Seç</button>
+            <button type="button" id="btnReorder" class="btn" aria-pressed="false">⇅ Sırala</button>
+          </span>
+        </div>
       </div>
     </header>
     <main class="wrap">
@@ -191,6 +198,7 @@
           <label>Usul<input name="rhythm" maxlength="12" placeholder="4/4" list="rhythms"></label>
           <label>BPM<input name="bpm" type="number" min="20" max="400" inputmode="numeric"></label>
           <label>Capo<input name="capo" type="number" min="0" max="12" inputmode="numeric"></label>
+          <label>Süre<input name="duration" maxlength="5" placeholder="03:45" autocomplete="off"></label>
         </div>
         <datalist id="rhythms">
           <option value="2/4"><option value="3/4"><option value="4/4"><option value="5/8">
@@ -239,6 +247,27 @@
   </dialog>
 
   <!-- ============ ŞARKI MENÜSÜ ============ -->
+  <dialog id="bulkDialog">
+    <header class="dlg-head">
+      <h3 id="bulkTitle"></h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="bulk-tools">
+      <input type="search" id="bulkSearch" placeholder="Şarkı ara…" aria-label="Şarkı ara" autocomplete="off">
+      <button type="button" id="bulkAll" class="btn">Tümünü Seç / Temizle</button>
+    </div>
+    <div class="dlg-body">
+      <div id="bulkList"></div>
+      <p id="bulkEmpty" class="empty" hidden></p>
+    </div>
+    <footer class="dlg-foot">
+      <span id="bulkCount" role="status"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" data-close>Vazgeç</button>
+      <button type="button" id="btnBulkSave" class="btn accent">Kaydet</button>
+    </footer>
+  </dialog>
+
   <dialog id="cardDialog">
     <header class="dlg-head">
       <h3 id="cardTitle"></h3>

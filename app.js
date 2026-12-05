@@ -35,7 +35,18 @@ const Util = (() => {
     toastTimer = setTimeout(() => node.classList.remove('show'), 2200);
   };
 
-  return { $, el, uid, clamp, fold, toast };
+  // Süre: "3:45" <-> saniye. Boş = null, hatalı yazım = undefined
+  const parseDuration = (text) => {
+    const value = String(text || '').trim();
+    if (!value) return null;
+    const m = value.match(/^(\d{1,2}):([0-5]\d)$/);
+    return m ? Number(m[1]) * 60 + Number(m[2]) || null : undefined;
+  };
+  const formatDuration = (sec) => (sec
+    ? `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
+    : '');
+
+  return { $, el, uid, clamp, fold, toast, parseDuration, formatDuration };
 })();
 
 /* ================= Music (akor / transpoze) ================= */
@@ -914,6 +925,7 @@ const Store = (() => {
     pattern: str(s.pattern, 24), // metronom vuruş düzeni
     bpm: int(s.bpm, 20, 400, null),
     capo: int(s.capo, 0, 12, 0),
+    duration: Number(s.duration) > 0 ? int(s.duration, 1, 5999, null) : null, // saniye
     notes: str(s.notes, 500),
     categories: unique(Array.isArray(s.categories) ? s.categories : []),
     lyrics: typeof s.lyrics === 'string' ? s.lyrics.slice(0, MAX_LYRICS) : '',
@@ -921,6 +933,20 @@ const Store = (() => {
     scrollSpeed: Number(s.scrollSpeed) === 0.5 ? 0.5 : int(s.scrollSpeed, 1, 10, 3),
     updatedAt: Number(s.updatedAt) || 0,
   });
+
+  /* Liste sıraları: { listeAdı: [şarkı id] }. Yalnızca o listedeki şarkılar kalır.
+     Prototipsiz nesne: "constructor" gibi liste adları sorun çıkarmasın */
+  const cleanOrders = (raw, songs) => {
+    const orders = Object.create(null);
+    if (!raw || typeof raw !== 'object') return orders;
+    Object.keys(raw).forEach((name) => {
+      if (!Array.isArray(raw[name])) return;
+      const members = new Set(songs.filter((s) => s.categories.includes(name)).map((s) => s.id));
+      const ids = [...new Set(raw[name])].filter((id) => members.has(id));
+      if (ids.length) orders[name] = ids;
+    });
+    return orders;
+  };
 
   const parseData = (raw) => {
     if (!raw || !Array.isArray(raw.songs)) throw new Error('Geçersiz Repertone verisi');
@@ -934,6 +960,7 @@ const Store = (() => {
       version: 1,
       songs,
       categories,
+      orders: cleanOrders(raw.orders, songs),
       settings: {
         fontSize: int(settings.fontSize, 12, 44, 20),
         chords: settings.chords === true, // akorlar istenince açılır
@@ -994,15 +1021,63 @@ const Store = (() => {
   const get = (id) => data.songs.find((s) => s.id === id);
   const pruneImages = () => Images.prune(new Set(data.songs.flatMap((s) => s.images))).catch(() => {});
 
-  const list = (category) => data.songs
-    .filter((s) => !category || s.categories.includes(category))
-    .sort((a, b) => a.title.localeCompare(b.title, 'tr'));
+  const byTitle = (a, b) => a.title.localeCompare(b.title, 'tr');
+  // Özel sırası olan listede o sıra; sırada henüz olmayanlar ada göre sona
+  const list = (category) => {
+    const songs = data.songs.filter((s) => !category || s.categories.includes(category)).sort(byTitle);
+    const order = category && data.orders[category];
+    if (!order) return songs;
+    const rank = new Map(order.map((id, i) => [id, i]));
+    const at = (s) => (rank.has(s.id) ? rank.get(s.id) : order.length);
+    return songs.sort((a, b) => at(a) - at(b));
+  };
+
+  // Listeden çıkan şarkı sıradan silinir, yeni giren sona eklenir
+  const syncOrders = () => {
+    Object.keys(data.orders).forEach((name) => {
+      const members = data.songs.filter((s) => s.categories.includes(name));
+      const ids = new Set(members.map((s) => s.id));
+      const kept = data.orders[name].filter((id) => ids.has(id));
+      const have = new Set(kept);
+      const next = [...kept, ...members.filter((s) => !have.has(s.id)).sort(byTitle).map((s) => s.id)];
+      if (next.length) data.orders[name] = next; else delete data.orders[name];
+    });
+  };
+
+  const setOrder = (category, orderedIds) => {
+    data.orders[category] = [...new Set(orderedIds)];
+    syncOrders();
+    save();
+  };
+
+  // Toplu ekleme/çıkarma. updatedAt değişmez: birleştirmede söz düzeltmesini ezmesin
+  const setCategorySongs = (category, selectedIds) => {
+    const selected = new Set(selectedIds);
+    const before = list(category).map((s) => s.id);
+    let changed = false;
+    data.songs.forEach((s) => {
+      const has = s.categories.includes(category);
+      if (has === selected.has(s.id)) return;
+      s.categories = has ? s.categories.filter((c) => c !== category) : [...s.categories, category];
+      changed = true;
+    });
+    if (!changed) return false;
+    const had = new Set(before);
+    data.orders[category] = [
+      ...before.filter((id) => selected.has(id)),
+      ...list('').filter((s) => selected.has(s.id) && !had.has(s.id)).map((s) => s.id),
+    ];
+    syncOrders();
+    save();
+    return true;
+  };
 
   const upsert = (song) => {
     const clean = normalize({ ...song, updatedAt: Date.now() });
     const i = data.songs.findIndex((s) => s.id === clean.id);
     if (i < 0) data.songs.push(clean); else data.songs[i] = clean;
     data.categories = unique([...data.categories, ...clean.categories]);
+    syncOrders();
     save();
     return clean;
   };
@@ -1015,7 +1090,7 @@ const Store = (() => {
     return save();
   };
 
-  const remove = (id) => { data.songs = data.songs.filter((s) => s.id !== id); save(); };
+  const remove = (id) => { data.songs = data.songs.filter((s) => s.id !== id); syncOrders(); save(); };
 
   const addCategory = (name) => {
     const clean = str(name, 40);
@@ -1034,6 +1109,7 @@ const Store = (() => {
       s.categories = s.categories.filter((c) => c !== name);
       s.updatedAt = Date.now();
     });
+    delete data.orders[name];
     save();
   };
 
@@ -1041,16 +1117,20 @@ const Store = (() => {
   const merge = (incoming) => {
     const sig = (s) => `${fold(s.title)}|${fold(s.artist)}`;
     const result = { added: 0, updated: 0, same: 0 };
+    const ids = new Map(); // gelen id -> bendeki id
+    // Birleştirmeden önceki sıram korunur
+    const mineBefore = new Map(Object.keys(incoming.orders).map((name) => [name, list(name).map((s) => s.id)]));
     incoming.songs.forEach((song) => {
       let i = data.songs.findIndex((s) => s.id === song.id);
       if (i < 0) i = data.songs.findIndex((s) => sig(s) === sig(song));
-      if (i < 0) { data.songs.push(song); result.added++; return; }
+      if (i < 0) { data.songs.push(song); ids.set(song.id, song.id); result.added++; return; }
       const mine = data.songs[i];
+      ids.set(song.id, mine.id);
       const categories = unique([...mine.categories, ...song.categories]);
       // İki cihazın çalınma geçmişi birleşir
       const playHistory = Plays.clean([...mine.playHistory, ...song.playHistory]);
       if (song.updatedAt > mine.updatedAt) {
-        data.songs[i] = { ...song, id: mine.id, categories, playHistory };
+        data.songs[i] = { ...song, id: mine.id, categories, playHistory, duration: song.duration || mine.duration };
         result.updated++;
       } else {
         mine.categories = categories;
@@ -1059,6 +1139,11 @@ const Store = (() => {
       }
     });
     data.categories = unique([...data.categories, ...incoming.categories]);
+    mineBefore.forEach((before, name) => {
+      const theirs = incoming.orders[name].map((id) => ids.get(id)).filter(Boolean);
+      data.orders[name] = [...new Set([...(data.orders[name] || before), ...theirs])];
+    });
+    syncOrders();
     save();
     return result;
   };
@@ -1069,7 +1154,7 @@ const Store = (() => {
   };
 
   return {
-    KEY, MAX_LYRICS, load, save, get, pruneImages, list, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
+    KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get settings() { return data.settings; },
     get snapshot() { return data; },
@@ -1081,13 +1166,14 @@ const Library = (() => {
   const { $, el, fold, toast } = Util;
   let category = ''; // '' = Tümü
   let tone = null;   // karar sesi (0-11), null = tüm tonlar
+  let reordering = false;
 
   const chip = (label, name) => {
     const wrap = el('div', 'chip' + (category === name ? ' active' : ''));
     const btn = el('button', '', label);
     btn.type = 'button';
     btn.setAttribute('aria-pressed', String(category === name));
-    btn.onclick = () => { category = name; render(); };
+    btn.onclick = () => { category = name; reordering = false; render(); };
     wrap.append(btn);
     if (name && category === name) {
       const del = el('button', 'chip-del');
@@ -1111,8 +1197,13 @@ const Library = (() => {
     const btn = el('button', '', '+ Liste');
     btn.type = 'button';
     btn.onclick = () => {
+      const count = Store.categories.length;
       const name = Store.addCategory(prompt('Yeni liste / setlist adı:') || '');
-      if (name) { category = name; render(); }
+      if (!name) return;
+      category = name;
+      reordering = false;
+      render();
+      if (Store.categories.length > count) BulkPicker.open(name);
     };
     add.append(btn);
     $('chips').replaceChildren(chip('Tümü', ''), ...Store.categories.map((c) => chip(c, c)), add);
@@ -1203,13 +1294,143 @@ const Library = (() => {
     };
   };
 
-  const card = (song, snippet) => {
+  /* ---- Sıralama: ↑ ↓ ve sürükle-bırak ---- */
+  let drag = null;
+
+  const listIds = () => [...$('songList').children].map((li) => li.dataset.id);
+
+  const shift = (id, dir) => {
+    const ids = Store.list(category).map((s) => s.id);
+    const from = ids.indexOf(id);
+    const to = from + dir;
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    [ids[from], ids[to]] = [ids[to], ids[from]];
+    Store.setOrder(category, ids);
+    renderList();
+    // Odak aynı şarkının aynı düğmesinde kalır
+    const item = [...$('songList').children].find((li) => li.dataset.id === id);
+    if (!item) return;
+    const same = item.querySelector(dir < 0 ? '.move-up' : '.move-down');
+    (same.disabled ? item.querySelector(dir < 0 ? '.move-down' : '.move-up') : same).focus();
+  };
+
+  // Sürüklenen satır DOM'da yerinde kalır (dokunuş kopmasın); komşuları yer değiştirir
+  const dragPlace = () => {
+    const { item, y } = drag;
+    const middle = (node) => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
+    while (item.previousElementSibling && y < middle(item.previousElementSibling)) item.after(item.previousElementSibling);
+    while (item.nextElementSibling && y > middle(item.nextElementSibling)) item.before(item.nextElementSibling);
+    [...$('songList').children].forEach((li, i) => { li.querySelector('.card-num').textContent = `${i + 1}.`; });
+  };
+
+  // Ekranın üst/alt kenarında sayfa kendiliğinden kayar
+  const dragScroll = () => {
+    if (!drag) return;
+    const head = document.querySelector('.lib-head').getBoundingClientRect().bottom;
+    const foot = document.querySelector('.lib-bar').getBoundingClientRect().top || window.innerHeight;
+    const step = drag.y < Math.max(0, head) + 40 ? -8 : drag.y > foot - 40 ? 8 : 0;
+    if (step && drag.moved) { window.scrollBy(0, step); dragPlace(); }
+    drag.frame = requestAnimationFrame(dragScroll);
+  };
+
+  const dragMove = (e) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    drag.y = e.clientY;
+    if (Math.abs(e.clientY - drag.start) > 4) drag.moved = true;
+    if (drag.moved) dragPlace();
+  };
+
+  const dragEnd = (e) => {
+    if (!drag || (e && e.pointerId !== drag.pointer)) return;
+    const { item, frame, moved, name } = drag;
+    drag = null;
+    cancelAnimationFrame(frame);
+    window.removeEventListener('pointermove', dragMove);
+    window.removeEventListener('pointerup', dragEnd);
+    window.removeEventListener('pointercancel', dragEnd);
+    item.classList.remove('dragging');
+    // İptal edilirse ya da liste bu arada yeniden çizildiyse eski sıra kalır
+    if (e?.type === 'pointerup' && moved && item.isConnected && name === category) Store.setOrder(category, listIds());
+    if (e) renderList();
+  };
+
+  const dragStart = (e, item) => {
+    if (drag || e.button) return;
+    e.preventDefault();
+    drag = { item, pointer: e.pointerId, start: e.clientY, y: e.clientY, moved: false, name: category };
+    item.classList.add('dragging');
+    window.addEventListener('pointermove', dragMove);
+    window.addEventListener('pointerup', dragEnd);
+    window.addEventListener('pointercancel', dragEnd);
+    drag.frame = requestAnimationFrame(dragScroll);
+  };
+
+  const reorderItem = (song, index, total) => {
+    const li = el('li', 'song-item reorder');
+    li.dataset.id = song.id;
+    const body = el('div', 'card');
+    const main = el('span', 'card-main');
+    main.append(el('span', 'card-title', song.title), el('span', 'card-artist', song.artist));
+    body.append(main);
+    const move = (className, text, dir, label) => {
+      const btn = el('button', `btn move ${className}`, text);
+      btn.type = 'button';
+      btn.disabled = index + dir < 0 || index + dir >= total;
+      btn.setAttribute('aria-label', `${song.title}: ${label}`);
+      btn.onclick = () => shift(song.id, dir);
+      return btn;
+    };
+    const handle = el('span', 'btn drag-handle', '≡');
+    handle.setAttribute('aria-hidden', 'true'); // klavye ve ekran okuyucu ↑ ↓ kullanır
+    handle.addEventListener('pointerdown', (e) => dragStart(e, li));
+    handle.addEventListener('contextmenu', (e) => e.preventDefault());
+    li.append(el('span', 'card-num', `${index + 1}.`), body,
+      move('move-up', '↑', -1, 'yukarı taşı'), move('move-down', '↓', 1, 'aşağı taşı'), handle);
+    return li;
+  };
+
+  const renderSetBar = (songs) => {
+    $('setlistBar').hidden = !category;
+    if (!category) return;
+    const seconds = songs.reduce((sum, s) => sum + (s.duration || 0), 0);
+    $('setInfo').textContent = `${songs.length} şarkı${seconds ? ` · ~${Math.max(1, Math.round(seconds / 60))} dk` : ''}`;
+    const btn = $('btnReorder');
+    btn.hidden = songs.length < 2;
+    btn.textContent = reordering ? '✓ Bitti' : '⇅ Sırala';
+    btn.setAttribute('aria-pressed', String(reordering));
+  };
+
+  // 'input' olayı internet arama düğmelerini de gizletir
+  const clearSearch = () => {
+    if (!$('search').value) return;
+    $('search').value = '';
+    $('search').dispatchEvent(new Event('input'));
+  };
+
+  const toggleReorder = () => {
+    if (!reordering) {
+      // Sıra numaraları karışmasın: arama, ton filtresi ve diğer sıralamalar kalkar
+      clearSearch();
+      tone = null;
+      tonesOpen = false;
+      Store.settings.sort = 'default';
+      Store.save();
+      $('sort').value = 'default';
+      $('sort').parentElement.classList.remove('on');
+    }
+    reordering = !reordering;
+    renderList();
+  };
+
+  const card = (song, snippet, number) => {
     const li = el('li', 'song-item');
     li.dataset.id = song.id;
     const btn = el('button', 'card');
     btn.type = 'button';
     const main = el('span', 'card-main');
-    main.append(el('span', 'card-title', song.title), el('span', 'card-artist', song.artist));
+    const title = el('span', 'card-title', song.title);
+    if (number) title.prepend(el('span', 'card-num', `${number}. `));
+    main.append(title, el('span', 'card-artist', song.artist));
     if (snippet) main.append(el('span', 'card-snippet', `“${snippet}”`));
     const badges = el('span', 'badges');
     badges.append(el('span', 'badge', song.rhythm));
@@ -1252,7 +1473,8 @@ const Library = (() => {
     const { sort } = Store.settings;
     if (sort === 'stale') songs.sort((a, b) => Plays.last(a) - Plays.last(b));
     if (sort === 'most') songs.sort((a, b) => b.playHistory.length - a.playHistory.length);
-    return songs; // varsayılan ve A-Z: ada göre (Store.list sıralar)
+    if (sort === 'az') songs.sort((a, b) => a.title.localeCompare(b.title, 'tr'));
+    return songs; // varsayılan: Store.list sırası (liste sırası ya da ada göre)
   };
 
   // Sahnedeki önceki/sonraki, ekrandaki liste sırasını izler
@@ -1294,6 +1516,12 @@ const Library = (() => {
 
   const renderList = () => {
     renderWebSearch();
+    const members = Store.list(category);
+    if (reordering && (!category || Store.settings.live || Store.settings.sort !== 'default' || members.length < 2)) reordering = false;
+    renderSetBar(members);
+    $('songList').classList.toggle('reordering', reordering);
+    const numbers = category && Store.settings.sort === 'default'
+      ? new Map(members.map((s, i) => [s.id, i + 1])) : new Map();
     const query = fold($('search').value).trim().replace(/\s+/g, ' ');
     const hits = [];
     arrange(Store.list(category)).forEach((song) => {
@@ -1301,13 +1529,15 @@ const Library = (() => {
       if (hit) hits.push({ song, snippet: hit.snippet });
     });
     renderTones(hits.map((h) => h.song));
-    const cards = hits.filter((h) => tone === null || Karar.of(h.song) === tone).map((h) => card(h.song, h.snippet));
+    const cards = reordering
+      ? members.map((s, i) => reorderItem(s, i, members.length))
+      : hits.filter((h) => tone === null || Karar.of(h.song) === tone).map((h) => card(h.song, h.snippet, numbers.get(h.song.id)));
     $('songList').replaceChildren(...cards);
     const empty = $('emptyState');
     empty.hidden = cards.length > 0;
     empty.textContent = query ? 'Eşleşen şarkı yok.'
       : tone !== null ? 'Bu tonda şarkı yok.'
-      : category ? (Store.settings.live ? 'Bu listede şarkı yok.' : 'Bu listede şarkı yok. Şarkıyı düzenleyip bu listeyi işaretle.')
+      : category ? (Store.settings.live ? 'Bu listede şarkı yok.' : 'Bu listede şarkı yok. “+ Şarkı Seç” ile ekle.')
       : 'Henüz şarkı yok.';
   };
 
@@ -1316,9 +1546,10 @@ const Library = (() => {
   /* Sahneden listeye dönüş: arama ve ton filtresi kalkar, gelinen şarkı ekrana getirilir */
   const goTo = (name) => {
     category = name;
+    reordering = false;
     tone = null;
     tonesOpen = false;
-    $('search').value = '';
+    clearSearch();
   };
   const reveal = (id) => {
     $('chips').querySelector('.chip.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1378,8 +1609,13 @@ const Library = (() => {
   const init = () => {
     initMenu();
     initMode();
-    $('btnTone').onclick = () => { tonesOpen = !tonesOpen; showToneButton(); };
-    $('search').addEventListener('input', renderList);
+    $('btnTone').onclick = () => {
+      tonesOpen = !tonesOpen;
+      if (reordering) { reordering = false; renderList(); } else showToneButton();
+    };
+    $('search').addEventListener('input', () => { reordering = false; renderList(); });
+    $('btnReorder').onclick = toggleReorder;
+    $('btnPick').onclick = () => BulkPicker.open(category);
     $('sort').value = Store.settings.sort;
     const sorted = () => $('sort').parentElement.classList.toggle('on', Store.settings.sort !== 'default');
     $('sort').onchange = (e) => { Store.settings.sort = e.target.value; Store.save(); sorted(); renderList(); };
@@ -1419,7 +1655,7 @@ const Editor = (() => {
   let session = 0;      // her açılışta artar
   let plays = [];       // formdaki çalınma geçmişi
   const DRAFT = 'repertone_draft';
-  const TEXT = ['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'capo', 'notes', 'newCategory', 'lyrics', 'scrollSpeed'];
+  const TEXT = ['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'capo', 'duration', 'notes', 'newCategory', 'lyrics', 'scrollSpeed'];
 
   const form = () => $('songForm');
   const field = (name) => form().elements.namedItem(name);
@@ -1636,6 +1872,7 @@ const Editor = (() => {
     });
     field('scrollSpeed').value = Speed.toSlider(song.scrollSpeed);
     field('capo').value = song.capo || '';
+    field('duration').value = Util.formatDuration(song.duration);
     $('formCats').replaceChildren(...Store.categories.map((c) => {
       const label = el('label');
       const box = el('input');
@@ -1682,6 +1919,11 @@ const Editor = (() => {
       field('title').focus();
       return;
     }
+    if (Util.parseDuration(data.get('duration')) === undefined) {
+      toast('Süre dk:sn yazılmalı, örnek 03:45');
+      field('duration').focus();
+      return;
+    }
     const reference = String(data.get('referenceUrl')).trim();
     if (reference && !Plays.link(reference)) {
       toast('Link geçersiz (örn. youtube.com/…)');
@@ -1716,9 +1958,10 @@ const Editor = (() => {
     const categories = data.getAll('cat');
     const newList = Store.addCategory(data.get('newCategory'));
     if (newList) categories.push(newList);
-    const values = Object.fromEntries(['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'capo', 'notes', 'lyrics', 'scrollSpeed']
+    const values = Object.fromEntries(['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'capo', 'duration', 'notes', 'lyrics', 'scrollSpeed']
       .map((n) => [n, data.get(n)]));
     values.scrollSpeed = Speed.fromSlider(values.scrollSpeed);
+    values.duration = Util.parseDuration(values.duration);
     let song = { ...(editing || {}), ...values, categories, images, playHistory: plays };
     if (moved) {
       // Eski tonla aynı olan ve elle değiştirilmeyen karar sesi de tonla birlikte taşınır
@@ -2866,6 +3109,80 @@ const Stage = (() => {
   return { init, open, close, refresh, syncTone };
 })();
 
+/* ================= BulkPicker (listeye toplu şarkı ekle/çıkar) ================= */
+const BulkPicker = (() => {
+  const { $, el, fold, toast } = Util;
+  let name = '';
+  let selected = new Set();
+  let opened = new Set(); // pencere açılırken listede olanlar
+
+  const rows = () => [...$('bulkList').querySelectorAll('.check-row')];
+  const count = () => { $('bulkCount').textContent = `${selected.size} şarkı seçili`; };
+
+  const row = (song) => {
+    const label = el('label', 'check-row');
+    label.dataset.text = fold(`${song.title} ${song.artist}`);
+    const box = el('input');
+    box.type = 'checkbox';
+    box.value = song.id;
+    box.checked = selected.has(song.id);
+    box.onchange = () => { if (box.checked) selected.add(song.id); else selected.delete(song.id); count(); };
+    const main = el('span', 'bulk-main');
+    main.append(el('span', 'card-title', song.title), el('span', 'card-artist', song.artist));
+    const tag = el('span', 'badge', [song.key, song.rhythm].filter(Boolean).join(' · '));
+    label.append(box, main, tag);
+    return label;
+  };
+
+  const filter = () => {
+    const query = fold($('bulkSearch').value).trim();
+    rows().forEach((r) => { r.hidden = !r.dataset.text.includes(query); });
+    const any = rows().some((r) => !r.hidden);
+    $('bulkEmpty').hidden = any;
+    $('bulkEmpty').textContent = rows().length ? 'Eşleşen şarkı yok.' : 'Henüz şarkı yok.';
+  };
+
+  // Arama yazılıyken yalnızca görünen şarkılara uygulanır
+  const toggleAll = () => {
+    const boxes = rows().filter((r) => !r.hidden).map((r) => r.querySelector('input'));
+    const check = boxes.some((b) => !b.checked);
+    boxes.forEach((b) => { b.checked = check; b.onchange(); });
+  };
+
+  const open = (category) => {
+    if (!category || Store.settings.live) return;
+    name = category;
+    opened = new Set(Store.list(category).map((s) => s.id));
+    selected = new Set(opened);
+    $('bulkTitle').textContent = `${category} · Şarkılar`;
+    $('bulkSearch').value = '';
+    $('bulkList').replaceChildren(...Store.list('').map(row));
+    filter();
+    count();
+    $('bulkDialog').showModal();
+    $('bulkList').parentElement.scrollTop = 0;
+  };
+
+  const init = () => {
+    const dialog = $('bulkDialog');
+    dialog.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => dialog.close(); });
+    $('bulkSearch').addEventListener('input', filter);
+    $('bulkAll').onclick = toggleAll;
+    $('btnBulkSave').onclick = () => {
+      dialog.close();
+      if (!Store.categories.includes(name)) { Library.render(); toast('Liste artık yok'); return; }
+      const next = new Set(Store.list(name).map((s) => s.id));
+      selected.forEach((id) => { if (!opened.has(id)) next.add(id); });
+      opened.forEach((id) => { if (!selected.has(id)) next.delete(id); });
+      const changed = Store.setCategorySongs(name, [...next]);
+      Library.render();
+      if (changed) toast('Liste güncellendi');
+    };
+  };
+
+  return { init, open };
+})();
+
 /* ================= Transfer (dışa / içe aktar) ================= */
 const Transfer = (() => {
   const { $, toast } = Util;
@@ -2873,7 +3190,7 @@ const Transfer = (() => {
   let pictures = [];
 
   const exportFile = async () => {
-    const { songs, categories } = Store.snapshot;
+    const { songs, categories, orders } = Store.snapshot;
     const images = {};
     try {
       for (const id of new Set(songs.flatMap((s) => s.images))) {
@@ -2884,7 +3201,7 @@ const Transfer = (() => {
       toast('Görseller okunamadı, dışa aktarılmadı');
       return;
     }
-    const payload = { app: 'reperto', version: 1, exportedAt: new Date().toISOString(), categories, songs, images };
+    const payload = { app: 'reperto', version: 1, exportedAt: new Date().toISOString(), categories, orders, songs, images };
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
@@ -2974,6 +3291,7 @@ Editor.init();
 Ocr.init();
 Stage.init();
 Transfer.init();
+BulkPicker.init();
 Library.render();
 // tools.js bu dosyadan sonra yüklenir
 document.addEventListener('DOMContentLoaded', () => withTools((t) => t.init()));

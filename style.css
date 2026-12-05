@@ -818,3 +818,28 @@ body.live .section-btn { cursor: default; }
 .lib-head { border-bottom: 0; }
 #btnLive { touch-action: manipulation; }
 @media (max-height: 480px) { .mode { margin-bottom: 6px; } .mode button { min-height: 34px; } }
+
+/* ---------- Setlist şeridi, sıralama, toplu seçim ---------- */
+.setlist-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 18px; color: var(--text-secondary); font-size: .9rem; }
+.set-actions { display: flex; gap: 8px; margin-left: auto; }
+.setlist-bar .btn { min-height: 40px; font-size: .9rem; box-shadow: var(--lift); }
+#btnReorder[aria-pressed="true"] { background: var(--accent-primary); color: var(--accent-text); }
+.card-num { color: var(--text-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.song-list.reordering { grid-template-columns: 1fr; overflow-anchor: none; }
+.song-item.reorder { align-items: center; gap: 6px; }
+.song-item.reorder > .card-num { min-width: 1.8em; text-align: right; }
+.song-item.reorder .card { align-self: stretch; display: flex; align-items: center; min-height: 56px; background-color: var(--bg-surface); border: 1px solid var(--border-color); }
+.song-item.reorder .card-title, .song-item.reorder .card-artist { display: block; overflow-wrap: anywhere; }
+.song-item.reorder .btn { flex: none; width: 40px; min-width: 40px; min-height: 48px; padding: 0; box-shadow: var(--lift); }
+.song-item.reorder .btn:disabled { opacity: .35; box-shadow: none; }
+.drag-handle { font-size: 1.4rem; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.song-item.dragging { position: relative; z-index: 2; }
+.song-item.dragging .card { border-color: var(--accent-primary); background-color: var(--bg-elevated); }
+.song-item.dragging .drag-handle { cursor: grabbing; box-shadow: var(--sunk); }
+#bulkDialog[open] { display: flex; flex-direction: column; }
+#bulkDialog .dlg-body { flex: 1; gap: 0; padding-top: 4px; }
+.bulk-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border-color); }
+.bulk-tools input { flex: 1; min-width: 140px; box-shadow: var(--sunk); }
+.bulk-tools .btn { font-size: .85rem; box-shadow: var(--lift); }
+.bulk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+#bulkList .badge { flex: none; color: var(--text-secondary); }
