@@ -918,7 +918,7 @@ const Store = (() => {
     categories: unique(Array.isArray(s.categories) ? s.categories : []),
     lyrics: typeof s.lyrics === 'string' ? s.lyrics.slice(0, MAX_LYRICS) : '',
     images: unique(Array.isArray(s.images) ? s.images : []),
-    scrollSpeed: int(s.scrollSpeed, 1, 10, 3),
+    scrollSpeed: Number(s.scrollSpeed) === 0.5 ? 0.5 : int(s.scrollSpeed, 1, 10, 3),
     updatedAt: Number(s.updatedAt) || 0,
   });
 
@@ -1424,7 +1424,7 @@ const Editor = (() => {
   const form = () => $('songForm');
   const field = (name) => form().elements.namedItem(name);
   const snapshot = () => JSON.stringify([...new FormData(form()), images, plays]);
-  const showSpeed = () => { $('formSpeedVal').textContent = field('scrollSpeed').value; };
+  const showSpeed = () => { $('formSpeedVal').textContent = Speed.fromSlider(field('scrollSpeed').value); };
 
   const showImages = () => {
     $('formImages').replaceChildren(...images.map((id) => {
@@ -1634,6 +1634,7 @@ const Editor = (() => {
     ['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'notes', 'lyrics', 'scrollSpeed'].forEach((n) => {
       field(n).value = song[n] ?? '';
     });
+    field('scrollSpeed').value = Speed.toSlider(song.scrollSpeed);
     field('capo').value = song.capo || '';
     $('formCats').replaceChildren(...Store.categories.map((c) => {
       const label = el('label');
@@ -1717,6 +1718,7 @@ const Editor = (() => {
     if (newList) categories.push(newList);
     const values = Object.fromEntries(['title', 'artist', 'key', 'startKey', 'referenceUrl', 'rhythm', 'bpm', 'capo', 'notes', 'lyrics', 'scrollSpeed']
       .map((n) => [n, data.get(n)]));
+    values.scrollSpeed = Speed.fromSlider(values.scrollSpeed);
     let song = { ...(editing || {}), ...values, categories, images, playHistory: plays };
     if (moved) {
       // Eski tonla aynı olan ve elle değiştirilmeyen karar sesi de tonla birlikte taşınır
@@ -1996,6 +1998,12 @@ const Ocr = (() => {
 })();
 
 /* ================= Scroller (otomatik kaydırma) ================= */
+// Hız sürgüsünde 0 konumu 0.5 hızıdır; diğer konumlar hızın kendisidir
+const Speed = {
+  fromSlider: (v) => Number(v) || 0.5,
+  toSlider: (speed) => (speed < 1 ? 0 : speed),
+};
+
 const Scroller = (() => {
   const HOLD_MS = 700; // elle kaydırmadan sonra bekleme
   let box, onChange;
@@ -2009,7 +2017,7 @@ const Scroller = (() => {
   let touching = false;
   let finishedAt = -10;
 
-  const pxPerSecond = () => (6 + (speed - 1) * 7) * (Store.settings.fontSize / 20);
+  const pxPerSecond = () => (speed < 1 ? 6 * speed : 6 + (speed - 1) * 7) * (Store.settings.fontSize / 20);
   const atEnd = () => box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
 
   const sync = () => { position = expected = box.scrollTop; };
@@ -2534,7 +2542,7 @@ const Stage = (() => {
     withTools((t) => { t.close(); t.useSong(song); });
     currentId = id;
     Scroller.speed = song.scrollSpeed;
-    $('speed').value = song.scrollSpeed;
+    $('speed').value = Speed.toSlider(song.scrollSpeed);
     $('speedVal').textContent = song.scrollSpeed;
     render();
     // Yeni şarkı, başlığı açık olarak en baştan gelir
@@ -2663,7 +2671,7 @@ const Stage = (() => {
     $('btnUndo').disabled = true;
     const song = Store.get(currentId);
     Scroller.speed = song.scrollSpeed;
-    $('speed').value = song.scrollSpeed;
+    $('speed').value = Speed.toSlider(song.scrollSpeed);
     $('speedVal').textContent = song.scrollSpeed;
     render();
   };
@@ -2836,8 +2844,8 @@ const Stage = (() => {
     $('btnNext').onclick = () => step(1);
     $('btnPlay').onclick = () => Scroller.toggle();
     $('speed').oninput = (e) => {
-      Scroller.speed = Number(e.target.value);
-      $('speedVal').textContent = e.target.value;
+      Scroller.speed = Speed.fromSlider(e.target.value);
+      $('speedVal').textContent = Scroller.speed;
     };
     $('btnSaveSpeed').onclick = () => {
       Store.upsert({ ...Store.get(currentId), scrollSpeed: Scroller.speed });

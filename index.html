@@ -154,7 +154,7 @@
     <footer class="stage-bottom">
       <button type="button" id="btnPrev" class="btn icon" aria-label="Önceki şarkı"><svg class="i" aria-hidden="true"><use href="#i-prev"/></svg></button>
       <button type="button" id="btnPlay" class="btn play" aria-label="Kaydırmayı başlat"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></button>
-      <input type="range" id="speed" min="1" max="10" step="1" aria-label="Kaydırma hızı">
+      <input type="range" id="speed" min="0" max="10" step="1" aria-label="Kaydırma hızı">
       <output id="speedVal" for="speed"></output>
       <button type="button" id="btnSaveSpeed" class="btn icon" title="Hızı bu şarkıya kaydet" aria-label="Hızı kaydet"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg></button>
       <button type="button" id="btnNext" class="btn icon" aria-label="Sonraki şarkı"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></button>
@@ -222,7 +222,7 @@
           <button type="button" id="btnNoteAdd" class="btn accent">Ekle</button>
         </div>
         <label>Varsayılan kaydırma hızı: <b id="formSpeedVal"></b>
-          <input name="scrollSpeed" type="range" min="1" max="10" step="1">
+          <input name="scrollSpeed" type="range" min="0" max="10" step="1">
         </label>
         <fieldset id="formPlaysBox">
           <legend>Çalınma geçmişi</legend>
