@@ -5,7 +5,14 @@
    Firebase yalnızca grup işlemlerinde yüklenir; yoksa uygulama aynen çevrimdışı çalışır. */
 
 // Firebase web ayarı buraya yazılırsa üyeler ayar yapıştırmak zorunda kalmaz (gizli bilgi değildir)
-const DEFAULT_FIREBASE_CONFIG = null;
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyArIhy8CdAkcPDDsDk8Z7FJAzgtZVSGWHU',
+  authDomain: 'repertone.firebaseapp.com',
+  projectId: 'repertone',
+  storageBucket: 'repertone.firebasestorage.app',
+  messagingSenderId: '203855363808',
+  appId: '1:203855363808:web:e1d2809a389d31f8855a85',
+};
 
 const Sync = (() => {
   const { $, el, toast } = Util;
