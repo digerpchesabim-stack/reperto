@@ -35,7 +35,7 @@ const WebResults = (() => {
 
   const search = async () => {
     const text = $('search').value.trim();
-    if (!text) return;
+    if (!text || Store.settings.live) return;
     const key = getKey();
     if (!key) {
       $('menuDialog').showModal();
@@ -134,6 +134,8 @@ const Importer = (() => {
   const fromShare = async (restored) => {
     const params = new URLSearchParams(location.search);
     if (!params.has('shared')) return;
+    // Sahne modunda paylaşım bekletilir, kaybolmaz
+    if (Store.settings.live) { toast('Sahne modu: paylaşılan şarkı Prova moduna dönünce açılacak'); return; }
     history.replaceState(history.state, '', location.pathname);
     try {
       const cache = await caches.open(SHARE_CACHE);
@@ -158,7 +160,7 @@ const Importer = (() => {
     fromShare(Editor.restore());
   };
 
-  return { init, prepare };
+  return { init, prepare, resume: () => fromShare(false) };
 })();
 
 WebResults.init();

@@ -37,6 +37,7 @@
     <symbol id="i-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h11l4 4v14H4V3h1ZM8 3v5h7V3M8 21v-7h8v7"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-paste" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6v17h12V4h-3M9 3h6v4H9V3Z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/></symbol>
@@ -58,17 +59,22 @@
           <button type="button" id="btnMenu" class="btn icon" aria-label="Menü"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
           </span>
         </div>
+        <div class="mode" role="group" aria-label="Mod">
+          <button type="button" id="btnRehearse" aria-pressed="true">Prova</button>
+          <button type="button" id="btnLive" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Sahne</button>
+        </div>
         <div class="search-row">
           <input type="search" id="search" placeholder="Şarkı, söz ara…" aria-label="Ara" autocomplete="off">
-          <select id="sort" aria-label="Sıralama">
+          <button type="button" id="btnTone" class="pill" aria-expanded="false" aria-controls="tones">Ton ▾</button>
+          <label class="pill sort"><span aria-hidden="true">⇅</span><select id="sort" aria-label="Sıralama">
             <option value="default">Varsayılan</option>
             <option value="stale">En Uzun Süredir Çalınmayan</option>
             <option value="most">En Çok Çalınan</option>
             <option value="az">A-Z</option>
-          </select>
+          </select></label>
         </div>
+        <div id="tones" class="tones" role="group" aria-label="Ton filtresi" hidden></div>
         <nav id="chips" class="chips" aria-label="Setlistler"></nav>
-        <div id="tones" class="tones" role="group" aria-label="Ton filtresi"></div>
       </div>
     </header>
     <main class="wrap">
@@ -94,6 +100,7 @@
         <h2 id="stTitle"></h2>
         <div id="stSub" class="stage-sub"></div>
       </div>
+      <span class="live-tag">SAHNE</span>
       <div class="pop-wrap">
         <button type="button" id="btnMore" class="btn icon" aria-label="Diğer" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
         <div id="popMore" class="pop column" hidden>
@@ -353,6 +360,7 @@
     <div class="dlg-body">
       <h4>Görünüm</h4>
       <div id="themes" class="themes" role="group" aria-label="Tema"></div>
+      <div class="edit-only dlg-group">
       <h4>Yedek ve paylaşım</h4>
       <button type="button" id="btnExport" class="btn wide" data-icon="download">Dışa Aktar (.json)</button>
       <button type="button" id="btnImport" class="btn wide" data-icon="upload">İçe Aktar (.json)</button>
@@ -361,6 +369,7 @@
       <h4>İnternet araması</h4>
       <label>Arama anahtarı (Tavily)<input id="searchKey" type="password" autocomplete="off" spellcheck="false" placeholder="tvly-…"></label>
       <p class="hint">Anahtar <a href="https://app.tavily.com" target="_blank" rel="noopener noreferrer">app.tavily.com</a> adresinden alınır; yalnızca bu telefonda saklanır.</p>
+      </div>
     </div>
   </dialog>
 

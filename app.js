@@ -939,6 +939,7 @@ const Store = (() => {
         chords: settings.chords === true, // akorlar istenince açılır
         theme: UI.THEMES.includes(settings.theme) ? settings.theme : 'akustik-kafe',
         sort: ['default', 'stale', 'most', 'az'].includes(settings.sort) ? settings.sort : 'default',
+        live: settings.live === true, // sahne modu
       },
     };
   };
@@ -1153,6 +1154,7 @@ const Library = (() => {
   const openMenu = (id) => {
     const song = Store.get(id);
     if (!song || $('cardDialog').open) return;
+    if (Store.settings.live) return;
     menuId = id;
     $('cardTitle').textContent = song.title;
     renderMenuLists();
@@ -1164,7 +1166,8 @@ const Library = (() => {
     let x = 0;
     let y = 0;
     const cancel = () => clearTimeout(timer);
-    const fire = () => { cancel(); held = true; openMenu(id); };
+    // Sahne modunda uzun basma yok sayılır; dokunuş şarkıyı açar
+    const fire = () => { cancel(); if (Store.settings.live) return; held = true; openMenu(id); };
     btn.addEventListener('pointerdown', (e) => {
       cancel();
       held = false;
@@ -1208,7 +1211,15 @@ const Library = (() => {
     main.append(el('span', 'card-title', song.title), el('span', 'card-artist', song.artist));
     if (snippet) main.append(el('span', 'card-snippet', `“${snippet}”`));
     const badges = el('span', 'badges');
-    badges.append(el('span', 'badge', song.rhythm), el('span', 'badge played', Plays.ago(song)));
+    badges.append(el('span', 'badge', song.rhythm));
+    if (category) badges.append(el('span', 'badge played', Plays.ago(song)));
+    else if (song.categories.length) {
+      const [first, ...rest] = song.categories;
+      const tag = el('span', 'badge list-tag');
+      tag.append(el('span', 'list-name', first), rest.length ? `+${rest.length}` : '');
+      tag.title = song.categories.join(', ');
+      badges.append(tag);
+    }
     main.append(badges);
     // Ton karosu: uzun yazımlar ("Re Minör") harfe çevrilir
     const found = song.key.length > 4 ? Karar.parse(song.key) : null;
@@ -1222,7 +1233,7 @@ const Library = (() => {
       Stage.open(song.id);
     };
     longPress(btn, song.id);
-    btn.setAttribute('aria-description', 'Seçenekler için basılı tut');
+    if (!Store.settings.live) btn.setAttribute('aria-description', 'Seçenekler için basılı tut');
     li.append(btn);
     if (song.referenceUrl) {
       const link = el('a', 'btn listen');
@@ -1246,6 +1257,16 @@ const Library = (() => {
   // Sahnedeki önceki/sonraki, ekrandaki liste sırasını izler
   const order = () => arrange(Store.list(category).filter((s) => tone === null || Karar.of(s) === tone)).map((s) => s.id);
 
+  let tonesOpen = false;
+  const showToneButton = () => {
+    const name = Karar.LABELS.find(([pc]) => pc === tone)?.[1].split(' ')[0];
+    const btn = $('btnTone');
+    btn.textContent = `${name || 'Ton'} ▾`;
+    btn.classList.toggle('on', tone !== null);
+    btn.setAttribute('aria-expanded', String(tonesOpen));
+    $('tones').hidden = !tonesOpen;
+  };
+
   const renderTones = (songs) => {
     const counts = new Array(12).fill(0);
     songs.forEach((s) => { const pc = Karar.of(s); if (pc !== null) counts[pc]++; });
@@ -1260,6 +1281,7 @@ const Library = (() => {
     const left = bar.scrollLeft;
     bar.replaceChildren(button(null, 'Tüm Tonlar'), ...Karar.LABELS.map(([pc, label]) => button(pc, label)));
     bar.scrollLeft = left;
+    showToneButton();
   };
 
   const renderWebSearch = () => {
@@ -1284,17 +1306,68 @@ const Library = (() => {
     empty.hidden = cards.length > 0;
     empty.textContent = query ? 'Eşleşen şarkı yok.'
       : tone !== null ? 'Bu tonda şarkı yok.'
-      : category ? 'Bu listede şarkı yok. Şarkıyı düzenleyip bu listeyi işaretle.'
+      : category ? (Store.settings.live ? 'Bu listede şarkı yok.' : 'Bu listede şarkı yok. Şarkıyı düzenleyip bu listeyi işaretle.')
       : 'Henüz şarkı yok.';
   };
 
   const render = () => { renderChips(); renderList(); };
 
+  /* ---- Prova / Sahne modu ---- */
+  const HOLD_MS = 1000; // Sahneden yanlışlıkla çıkılmasın
+  const applyMode = () => {
+    const { live } = Store.settings;
+    document.body.classList.toggle('live', live);
+    $('btnLive').setAttribute('aria-pressed', String(live));
+    $('btnRehearse').setAttribute('aria-pressed', String(!live));
+  };
+  const setLive = (live) => {
+    if (Store.settings.live === live) return;
+    Store.settings.live = live;
+    Store.save();
+    applyMode();
+    render();
+    toast(live ? 'Sahne modu: düzenleme kapalı' : 'Prova modu');
+    // Sahnedeyken gelen paylaşım şimdi açılır
+    if (!live) Importer.resume();
+  };
+  const initMode = () => {
+    const back = $('btnRehearse');
+    let timer = 0;
+    let held = false;
+    const cancel = () => { clearTimeout(timer); back.classList.remove('holding'); };
+    $('btnLive').onclick = () => { held = false; setLive(true); };
+    let x = 0;
+    let y = 0;
+    back.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 12) cancel(); });
+    back.addEventListener('pointerdown', (e) => {
+      cancel();
+      held = false;
+      if (e.button || !Store.settings.live) return;
+      x = e.clientX;
+      y = e.clientY;
+      back.classList.add('holding');
+      timer = setTimeout(() => { held = true; cancel(); setLive(false); }, HOLD_MS);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((type) => back.addEventListener(type, cancel));
+    back.addEventListener('contextmenu', (e) => e.preventDefault());
+    back.onclick = (e) => {
+      if (held && e.detail) { held = false; return; }
+      if (!Store.settings.live) return;
+      // Klavyeyle basılı tutulamaz: onay sorulur
+      if (e.detail === 0) { if (confirm('Prova moduna dönülsün mü?')) setLive(false); } else toast('Provaya dönmek için 1 saniye basılı tut');
+    };
+    applyMode();
+  };
+
   const init = () => {
     initMenu();
+    initMode();
+    $('btnTone').onclick = () => { tonesOpen = !tonesOpen; showToneButton(); };
     $('search').addEventListener('input', renderList);
     $('sort').value = Store.settings.sort;
-    $('sort').onchange = (e) => { Store.settings.sort = e.target.value; Store.save(); renderList(); };
+    const sorted = () => $('sort').parentElement.classList.toggle('on', Store.settings.sort !== 'default');
+    $('sort').onchange = (e) => { Store.settings.sort = e.target.value; Store.save(); sorted(); renderList(); };
+    sorted();
     $('btnNew').onclick = () => Editor.open(null, category);
   };
 
@@ -1505,7 +1578,7 @@ const Editor = (() => {
 
   const restore = () => {
     const draft = readDraft();
-    if (!draft?.values) return false;
+    if (!draft?.values || Store.settings.live) return false;
     open(draft.id && Store.get(draft.id) ? draft.id : null);
     TEXT.forEach((n) => { field(n).value = draft.values[n] ?? ''; });
     $('formCats').querySelectorAll('input').forEach((box) => { box.checked = (draft.cats || []).includes(box.value); });
@@ -1534,6 +1607,7 @@ const Editor = (() => {
   };
 
   const open = (id, presetCategory, prefill) => {
+    if (Store.settings.live) { toast('Sahne modunda ekleme ve düzenleme kapalı'); return; }
     session++;
     busy = false;
     editing = id ? Store.get(id) : null;
@@ -2566,7 +2640,7 @@ const Stage = (() => {
       items.push(b);
     };
     if (offset()) button('Geçici transpozeyi sıfırla', () => { offsets.delete(currentId); showPop(); render(); });
-    if (Karar.originOf(song)) items.push(originalButton());
+    if (Karar.originOf(song) && !Store.settings.live) items.push(originalButton());
     const name = Karar.LABELS.find(([value]) => value === pc)?.[1];
     items.push(Util.el('p', 'hint', name ? `Karar: ${name}` : 'Bu şarkıda ton yazılı değil.'));
     if (name) {
@@ -2651,7 +2725,8 @@ const Stage = (() => {
     $('stLyrics').addEventListener('click', (e) => {
       const btn = e.target.closest('.section-btn');
       if (editingChords) return;
-      if (btn) openSection(Number(btn.dataset.line));
+      if (btn && Store.settings.live) toast('Sahne modunda not eklenemez');
+      else if (btn) openSection(Number(btn.dataset.line));
     });
     dialog.querySelectorAll('[data-repeat]').forEach((b) => {
       b.onclick = () => {
@@ -2699,6 +2774,7 @@ const Stage = (() => {
         const opening = $(pop).hidden;
         if (opening && pop === 'popKey') fillKeyPop();
         if (opening && pop === 'popKarar') fillKararPop();
+        if (opening && pop === 'popKarar' && Store.settings.live) { showPop(); toast('Sahne modunda karar değiştirilemez'); return; }
         showPop(opening ? pop : undefined);
       };
     });
@@ -2857,7 +2933,9 @@ document.addEventListener('DOMContentLoaded', () => withTools((t) => t.init()));
 // Başka sekmede yapılan değişiklikleri al
 window.addEventListener('storage', (e) => {
   if (e.key !== Store.KEY) return;
+  const wasLive = Store.settings.live;
   Store.load();
+  if (Store.settings.live !== wasLive) { location.reload(); return; }
   UI.apply();
   Library.render();
   Stage.refresh();
