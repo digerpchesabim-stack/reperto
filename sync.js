@@ -1447,7 +1447,7 @@ const Sync = (() => {
     readLink();
   };
 
-  return { init, beforeReplace, onMode, onSong, canShare, shareList };
+  return { init, beforeReplace, onMode, onSong, canShare, shareList, busy: () => busy };
 })();
 
 Sync.init();

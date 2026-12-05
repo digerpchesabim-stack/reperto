@@ -95,6 +95,9 @@
         <label for="nameInput">Adın ne? Gruba eklenebilmen için sana özel bir kod oluşturulur.</label>
         <div class="name-row"><input id="nameInput" maxlength="40" autocomplete="name" placeholder="Adın"><button type="button" id="btnNameSave" class="btn accent">Kaydet</button></div>
       </div>
+      <div id="updateBar" class="edit-only pending update-bar" role="status" hidden>
+        <span>Yeni sürüm hazır</span><button type="button" id="btnUpdate" class="btn accent">Yenile</button>
+      </div>
       <div id="invites" class="edit-only"></div>
       <p id="libPending" class="pending" role="status" hidden>Gruptan güncelleme bekliyor · Provaya dönünce uygulanacak</p>
       <ul id="songList" class="song-list"></ul>
@@ -433,6 +436,7 @@
       <label>Arama anahtarı (Tavily)<input id="searchKey" type="password" autocomplete="off" spellcheck="false" placeholder="tvly-…"></label>
       <p class="hint">Anahtar <a href="https://app.tavily.com" target="_blank" rel="noopener noreferrer">app.tavily.com</a> adresinden alınır; yalnızca bu telefonda saklanır.</p>
       </div>
+      <p id="appVersion" class="hint"></p>
     </div>
   </dialog>
 

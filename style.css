@@ -880,3 +880,5 @@ body.live .stage-mynote.empty { display: none; }
 .qr-box { background: #fff; border-radius: 12px; padding: 16px; max-width: 280px; margin: 0 auto; }
 .qr-box[hidden] { display: none; }
 .qr-box svg { display: block; width: 100%; height: auto; }
+.update-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.update-bar[hidden] { display: none; }

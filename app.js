@@ -3582,6 +3582,45 @@ window.addEventListener('storage', (e) => {
 // Tarayıcının veriyi kendiliğinden silmesini zorlaştır
 navigator.storage?.persist?.().catch(() => {});
 
+/* ---- Sürüm güncelleme ---- */
+const APP_VERSION = 31; // sw.js içindeki CACHE numarasıyla aynı olmalı
+Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
+
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const sw = navigator.serviceWorker;
+  const installed = Boolean(sw.controller); // ilk kurulumda yenileme gerekmez
+  let ready = false;
+  let reloading = false;
+
+  // Sahne, açık şarkı, açık pencere, yazılan metin ya da süren grup işlemi bölünmez
+  const idle = () => !Store.settings.live && !Stage.currentId && !document.querySelector('dialog[open]')
+    && !(document.activeElement?.matches('input, textarea') && document.activeElement.value)
+    && !Util.$('search').value
+    && !(typeof Sync !== 'undefined' && Sync.busy());
+  const reload = () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  };
+  const apply = () => {
+    if (!ready) return;
+    if (idle()) reload(); else Util.$('updateBar').hidden = false;
+  };
+
+  Util.$('btnUpdate').onclick = reload;
+  sw.addEventListener('controllerchange', () => {
+    if (!installed) return;
+    ready = true;
+    apply();
+  });
+  sw.register('sw.js', { updateViaCache: 'none' }).then((registration) => {
+    const check = () => registration.update().catch(() => {}); // çevrimdışıysa sessizce geç
+    check();
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      apply();
+      check();
+    });
+  }).catch(() => {});
 }
