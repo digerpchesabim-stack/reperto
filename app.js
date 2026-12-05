@@ -2428,7 +2428,7 @@ const Speed = {
 
 const Scroller = (() => {
   const HOLD_MS = 700; // elle kaydırmadan sonra bekleme
-  let box, onChange;
+  let box, onChange, onUser;
   let running = false;
   let frame = 0;
   let speed = 3;
@@ -2505,10 +2505,20 @@ const Scroller = (() => {
 
   return {
     resync() { if (running) sync(); },
+    // Canlı takipte konum düzeltme: kullanıcı kaydırması sayılmaz
+    jump(top) { box.scrollTop = top; sync(); },
     rewind() { finishedAt = -10; },
     get running() { return running; },
     init, stop,
-    toggle: () => (running ? stop() : start()),
+    // Kullanıcının Başlat/Durdur'u (canlı takipte yayınlanır)
+    toggle() {
+      const play = !running;
+      if (play) start(); else stop();
+      onUser?.(play);
+    },
+    set listener(fn) { onUser = fn; },
+    // Canlı takipten gelen komut: yeniden yayınlanmaz
+    run(play) { if (play !== running) { if (play) start(); else stop(); } },
     set speed(v) { speed = v; },
     get speed() { return speed; },
   };
@@ -3020,12 +3030,58 @@ const Stage = (() => {
   };
 
   // Canlı takip: grup kurucusunun açtığı şarkıya geç
-  const follow = (id) => {
-    if (!Store.get(id) || id === currentId) return;
-    if (!isOpen()) { open(id); return; }
-    if (document.querySelector('dialog[open]')) return;
-    history.replaceState({ song: id }, '');
-    load(id);
+  // Satır konumu ekran boyutundan bağımsızdır
+  const anchors = () => [...$('stLyrics').children, ...$('stImages').children];
+
+  const topLine = () => {
+    const top = $('stScroll').getBoundingClientRect().top;
+    const list = anchors();
+    const index = list.findIndex((node) => node.getBoundingClientRect().bottom > top + 1);
+    if (index < 0) return null;
+    const rect = list[index].getBoundingClientRect();
+    const part = rect.height ? Math.max(0, top - rect.top) / rect.height : 0;
+    return [index, Math.round(part * 4) / 4];
+  };
+
+  const goToLine = ([index, part]) => {
+    const box = $('stScroll');
+    const node = anchors()[index];
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    // İlk satırın başı: başlık ve notlar da görünsün
+    const top = index || part
+      ? box.scrollTop + rect.top - box.getBoundingClientRect().top + part * rect.height : 0;
+    if (Math.abs(top - box.scrollTop) < 24) return;
+    if (Scroller.running) Scroller.jump(top); else box.scrollTo({ top, behavior: 'smooth' });
+  };
+
+  let lineTimer = 0;
+  const shareLine = () => {
+    if (lineTimer) return;
+    // En çok saniyede bir: ücretsiz sunucu kotası
+    lineTimer = setTimeout(() => {
+      lineTimer = 0;
+      const pos = isOpen() && !editingChords && topLine();
+      if (pos && typeof Sync !== 'undefined') Sync.onScroll(currentId, pos);
+    }, 1000);
+  };
+
+  const follow = (id, play, pos) => {
+    if (!Store.get(id)) return;
+    if (!isOpen()) {
+      open(id);
+    } else if (document.querySelector('dialog[open]')) {
+      return;
+    } else if (id !== currentId) {
+      history.replaceState({ song: id }, '');
+      load(id);
+    }
+    if (play === undefined) return;
+    requestAnimationFrame(() => {
+      if (!isOpen() || currentId !== id || editingChords) return;
+      Scroller.run(Boolean(play));
+      if (Array.isArray(pos)) goToLine(pos);
+    });
   };
 
   const close = () => {
@@ -3308,6 +3364,8 @@ const Stage = (() => {
     $('btnPrev').onclick = () => step(-1);
     $('btnNext').onclick = () => step(1);
     $('btnPlay').onclick = () => Scroller.toggle();
+    $('stScroll').addEventListener('scroll', shareLine, { passive: true });
+    Scroller.listener = (play) => { if (typeof Sync !== 'undefined') Sync.onPlay(currentId, play); };
     $('speed').oninput = (e) => {
       Scroller.speed = Speed.fromSlider(e.target.value);
       $('speedVal').textContent = Scroller.speed;
@@ -3583,7 +3641,7 @@ window.addEventListener('storage', (e) => {
 navigator.storage?.persist?.().catch(() => {});
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 31; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 32; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

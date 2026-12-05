@@ -26,6 +26,7 @@ const Sync = (() => {
   const MAX_MEMBERS = 30;
   const MAX_TEAMS = 10;
   const LIVE_FRESH = 10 * 60 * 1000;
+  const PLAY_FRESH = 30 * 1000; // eski bir Başlat sonradan kaydırmayı çalıştırmasın
 
   let state = { teams: [] };
   let me = null;        // { name, code, pub, priv, registered, secret }
@@ -665,10 +666,11 @@ const Sync = (() => {
     const doc = r.live;
     if (!t.follow || !doc || !Store.settings.live || doc.iv === r.liveSeen || doc.epoch !== t.epoch) return;
     if (Date.now() - doc.updatedAt > LIVE_FRESH) return;
-    const { id } = await open(doc, await importGroupKey(t.key));
+    const { id, play, pos } = await open(doc, await importGroupKey(t.key));
     if (!alive(t) || !t.follow || !Store.settings.live) return;
     r.liveSeen = doc.iv;
-    Stage.follow(t.ids[id] || String(id));
+    const fresh = Date.now() - doc.updatedAt < PLAY_FRESH;
+    Stage.follow(t.ids[id] || String(id), fresh ? play : undefined, fresh ? pos : undefined);
   };
 
   /* ---- Bağlantı ---- */
@@ -1077,20 +1079,33 @@ const Sync = (() => {
     });
   };
 
-  // Kurucu Sahnede şarkı açınca yayınlar
+  // Kurucu Sahnede şarkı açınca, Başlat/Durdur'a basınca ve kaydıkça yayınlar
   let liveTimer = 0;
-  const onSong = (id) => {
+  let liveQueue = Promise.resolve(); // yazmalar basıldığı sırayla gider
+  let now = { id: '', play: false };
+  const broadcast = (wait) => {
+    const message = { ...now };
+    const { id } = message;
     clearTimeout(liveTimer);
     if (!Store.settings.live || !navigator.onLine) return;
     liveTimer = setTimeout(() => {
-      owned().filter((t) => t.broadcast && payload(t).songs.some((s) => s.id === id)).forEach(async (t) => {
-        try {
-          const server = await connectFirebase();
-          const sealed = await seal({ id }, await importGroupKey(t.key));
-          if (alive(t)) await server.set(path(t, '/live/main'), { ...sealed, epoch: t.epoch });
-        } catch { /* canlı takip isteğe bağlı: sahnede uyarı çıkmasın */ }
-      });
-    }, 400);
+      liveQueue = liveQueue.then(() => Promise.all(
+        owned().filter((t) => t.broadcast && payload(t).songs.some((s) => s.id === id)).map(async (t) => {
+          try {
+            const server = await connectFirebase();
+            const sealed = await seal(message, await importGroupKey(t.key));
+            if (alive(t)) await server.set(path(t, '/live/main'), { ...sealed, epoch: t.epoch });
+          } catch { /* canlı takip isteğe bağlı: sahnede uyarı çıkmasın */ }
+        })));
+    }, wait);
+  };
+  const onSong = (id) => { now = { id, play: false }; broadcast(400); };
+  const onPlay = (id, play) => { now = { id, play, pos: now.id === id ? now.pos : undefined }; broadcast(50); };
+  // En üstteki satır: [sıra, satır içindeki pay]
+  const onScroll = (id, pos) => {
+    if (now.id === id && String(now.pos) === String(pos)) return;
+    now = { id, play: now.id === id && now.play, pos };
+    broadcast(50);
   };
 
   const onMode = () => {
@@ -1289,7 +1304,7 @@ const Sync = (() => {
       return wrap;
     }));
     nodes.push(members);
-    nodes.push(check('Sahnede açtığım şarkıyı yayınla', Boolean(t.broadcast), (on) => { t.broadcast = on; persist(); schedule(t, 200); }, 'live'));
+    nodes.push(check('Sahne ekranımı yayınla (şarkı, Başlat/Durdur, satır)', Boolean(t.broadcast), (on) => { t.broadcast = on; persist(); schedule(t, 200); }, 'live'));
     return nodes;
   };
 
@@ -1447,7 +1462,7 @@ const Sync = (() => {
     readLink();
   };
 
-  return { init, beforeReplace, onMode, onSong, canShare, shareList, busy: () => busy };
+  return { init, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
 })();
 
 Sync.init();
