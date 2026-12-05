@@ -843,3 +843,8 @@ body.live .section-btn { cursor: default; }
 .bulk-tools .btn { font-size: .85rem; box-shadow: var(--lift); }
 .bulk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 #bulkList .badge { flex: none; color: var(--text-secondary); }
+
+/* ---------- Grup paylaşımı ---------- */
+.team-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; overflow-wrap: anywhere; }
+.team-head .badge { flex: none; border: 1px solid var(--success-color); color: var(--success-color); }
+#teamJoin[hidden], #teamPanel[hidden] { display: none; }

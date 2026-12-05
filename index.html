@@ -391,6 +391,21 @@
       <h4>Görünüm</h4>
       <div id="themes" class="themes" role="group" aria-label="Tema"></div>
       <div class="edit-only dlg-group">
+      <h4>Grup paylaşımı</h4>
+      <div id="teamJoin" class="dlg-group">
+        <p id="teamNote" class="hint" hidden>Çalışması için Firebase kurulumu gerekiyor (henüz yapılmadı).</p>
+        <label>Grup adı<input id="teamName" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label>Şifre (en az 8 karakter)<input id="teamPassword" type="password" maxlength="64" autocomplete="off"></label>
+        <button type="button" id="btnTeamCreate" class="btn wide">Grup Kur</button>
+        <button type="button" id="btnTeamJoin" class="btn wide accent">Katıl</button>
+      </div>
+      <div id="teamPanel" class="dlg-group" hidden>
+        <p class="team-head"><b id="teamTitle"></b><span id="teamRole" class="badge"></span></p>
+        <button type="button" id="btnSyncNow" class="btn wide accent">Şimdi Eşitle</button>
+        <p id="teamStatus" class="hint" role="status"></p>
+        <button type="button" id="btnTeamInvite" class="btn wide">Davet Bilgisini Kopyala</button>
+        <button type="button" id="btnTeamLeave" class="btn wide danger">Gruptan Ayrıl</button>
+      </div>
       <h4>Yedek ve paylaşım</h4>
       <button type="button" id="btnExport" class="btn wide" data-icon="download">Dışa Aktar (.json)</button>
       <button type="button" id="btnImport" class="btn wide" data-icon="upload">İçe Aktar (.json)</button>
@@ -423,5 +438,6 @@
   <script src="app.js" defer></script>
   <script src="tools.js" defer></script>
   <script src="web.js" defer></script>
+  <script src="sync.js" defer></script>
 </body>
 </html>
