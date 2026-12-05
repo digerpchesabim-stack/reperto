@@ -2,34 +2,80 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Grup adresi ad ve şifreden türetilir; listeleme kapalıdır
+    function signed() { return request.auth != null; }
+    // Şifreli içerik: yalnızca beklenen alanlar ve boyutlar
     function sealed(d) {
-      return d.iv is string && d.iv.size() < 40
+      return d.keys().hasOnly(['iv', 'ciphertext', 'z', 'updatedAt', 'epoch'])
+        && d.iv is string && d.iv.size() < 40
         && d.ciphertext is string && d.ciphertext.size() < 1000001
         && d.z in [0, 1]
-        && d.updatedAt is number;
+        && d.updatedAt is number
+        && d.epoch is number;
     }
 
-    match /teams/{room} {
-      allow get: if request.auth != null;
+    // Kişi rehberi: kodu bilen adı ve açık anahtarı okur; listeleme kapalıdır
+    match /users/{code} {
+      function person(d) {
+        return d.keys().hasOnly(['uid', 'name', 'pub'])
+          && d.uid == request.auth.uid
+          && d.name is string && d.name.size() <= 40
+          && d.pub is string && d.pub.size() < 200;
+      }
+      function mine() {
+        return get(/databases/$(database)/documents/users/$(code)).data.uid == request.auth.uid;
+      }
+
+      allow get: if signed();
       allow list: if false;
-      allow create: if request.auth != null
-        && room.matches('^[0-9a-f]{64}$')
+      allow create: if signed() && code.matches('^[A-HJ-NP-Z2-9]{8}$') && person(request.resource.data);
+      allow update: if signed() && resource.data.uid == request.auth.uid
+        && person(request.resource.data) && request.resource.data.pub == resource.data.pub;
+      allow delete: if false;
+
+      // Davetler: grubun kurucusu yazar, kodun sahibi görür
+      match /invites/{team} {
+        function founder() {
+          return get(/databases/$(database)/documents/teams/$(team)).data.ownerUid == request.auth.uid;
+        }
+        allow read: if signed() && mine();
+        allow create, update: if signed() && founder()
+          && request.resource.data.keys().hasOnly(['ownerName', 'at'])
+          && request.resource.data.ownerName is string && request.resource.data.ownerName.size() <= 40
+          && request.resource.data.at is number;
+        allow delete: if signed() && (mine() || founder());
+      }
+    }
+
+    match /teams/{team} {
+      function owner() {
+        return get(/databases/$(database)/documents/teams/$(team)).data.ownerUid == request.auth.uid;
+      }
+      function member() {
+        return exists(/databases/$(database)/documents/teams/$(team)/members/$(request.auth.uid));
+      }
+
+      allow get: if signed() && resource != null && (resource.data.ownerUid == request.auth.uid || member());
+      allow list: if false;
+      allow create: if signed()
+        && team.matches('^[0-9a-f]{32}$')
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerPub'])
         && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.keys().hasOnly(['ownerUid', 'iv', 'ciphertext', 'z', 'updatedAt'])
-        && sealed(request.resource.data)
-        && request.resource.data.ciphertext.size() < 2000;
+        && request.resource.data.ownerPub is string && request.resource.data.ownerPub.size() < 200;
       allow update, delete: if false;
 
-      // library/main: yalnızca kurucu yazar
-      match /{section}/{item} {
-        allow get: if request.auth != null;
+      // Üyeye sarılmış grup anahtarı
+      match /members/{uid} {
+        allow get: if signed() && (uid == request.auth.uid || owner());
         allow list: if false;
-        allow create, update: if request.auth != null
-          && section == 'library' && item == 'main'
-          && request.auth.uid == get(/databases/$(database)/documents/teams/$(room)).data.ownerUid
-          && request.resource.data.keys().hasOnly(['iv', 'ciphertext', 'z', 'updatedAt'])
-          && sealed(request.resource.data);
+        allow create, update: if signed() && owner()
+          && sealed(request.resource.data) && request.resource.data.ciphertext.size() < 2000;
+        allow delete: if signed() && (uid == request.auth.uid || owner());
+      }
+
+      // Repertuvar: yalnızca kurucu yazar, yalnızca üyeler okur
+      match /library/main {
+        allow get: if signed() && (member() || owner());
+        allow create, update: if signed() && owner() && sealed(request.resource.data);
         allow delete: if false;
       }
     }

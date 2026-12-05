@@ -1,23 +1,28 @@
 'use strict';
-/* Repertone — grup paylaşımı: uçtan uca şifreli repertuvar eşitleme.
-   Yazma yetkisi Firebase Anonim Giriş kimliğiyle yalnızca kurucudadır (bkz. firestore.rules).
+/* Repertone — grup paylaşımı: kişisel kodla üye ekleme, uçtan uca şifreli repertuvar.
+   Her telefonun bir anahtar çifti ve ondan türeyen bir kodu vardır. Kurucu, grup anahtarını her
+   üyeye onun açık anahtarıyla sarar; üye çıkınca anahtar yenilenir. Yetkiler firestore.rules'ta.
    Firebase yalnızca grup işlemlerinde yüklenir; yoksa uygulama aynen çevrimdışı çalışır. */
 
 // Firebase web ayarı buraya yazılırsa üyeler ayar yapıştırmak zorunda kalmaz (gizli bilgi değildir)
 const DEFAULT_FIREBASE_CONFIG = null;
 
 const Sync = (() => {
-  const { $, toast } = Util;
+  const { $, el, toast } = Util;
   const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
   const KEY = 'repertone_sync';
-  const ITERATIONS = 600000;
+  const ME = 'repertone_me';
+  const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // karışan 0/O ve 1/I yok
   const MAX_CIPHER = 1000000;      // Firestore belge sınırı ~1 MiB
-  const MIN_PASSWORD = 8;
+  const MAX_MEMBERS = 30;
 
   let state = {};       // { team }
+  let me = null;        // { name, code, pub, priv, registered }
+  let invites = [];
   let backend = null;   // Firebase bağlantısı
   let aesKey = null;
   let unwatch = [];
+  let unwatchInvites = null;
   let pushTimer = 0;
   let busy = false;
   let failure = '';     // kurucu: son gönderim hatası
@@ -26,7 +31,7 @@ const Sync = (() => {
   let retryDelay = 3000;
   let pending = null;   // üye: Sahne modundayken bekletilen grup verisi
 
-  // Gönderme ve alma sırayla yapılır; eski veri yeniyi ezmesin
+  // Gönderme, alma ve üyelik işlemleri sırayla yapılır
   let chain = Promise.resolve();
   const inOrder = (job) => {
     const result = chain.then(job);
@@ -37,9 +42,15 @@ const Sync = (() => {
   const team = () => state.team || null;
   const isOwner = () => team()?.role === 'owner';
   const persist = () => {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { toast('Grup bilgisi kaydedilemedi'); }
+    try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch { toast('Grup bilgisi kaydedilemedi'); return false; }
+  };
+  const saveMe = () => {
+    try { localStorage.setItem(ME, JSON.stringify(me)); return true; } catch { toast('Ad ve kod kaydedilemedi'); return false; }
   };
   const config = () => DEFAULT_FIREBASE_CONFIG;
+  const path = (rest = '') => `teams/${team().id}${rest}`;
+  const pretty = (code) => `${code.slice(0, 4)}-${code.slice(4)}`;
+  const cleanCode = (text) => text.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-8);
 
   /* ---- Şifreleme ---- */
   const utf8 = new TextEncoder();
@@ -51,25 +62,6 @@ const Sync = (() => {
     return btoa(text);
   };
   const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-
-  // Grup adı: büyük/küçük harf, I/İ/ı farkı ve fazla boşluk önemsiz
-  const normalizeCode = (code) => code.trim().replace(/\s+/g, ' ').replace(/[İIı]/g, 'i').toLowerCase().normalize('NFC');
-
-  // Parola yavaş türetilir (tahmin zorlaşsın); oda adresi ve şifre anahtarı birbirinden bağımsızdır
-  const derive = async (code, password) => {
-    const { subtle } = crypto;
-    const material = await subtle.importKey('raw', utf8.encode(password), 'PBKDF2', false, ['deriveBits']);
-    const master = await subtle.deriveBits(
-      { name: 'PBKDF2', hash: 'SHA-256', salt: utf8.encode(`repertone:v1:${normalizeCode(code)}`), iterations: ITERATIONS },
-      material, 256,
-    );
-    const hkdf = await subtle.importKey('raw', master, 'HKDF', false, ['deriveBits', 'deriveKey']);
-    const params = (info) => ({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: utf8.encode(info) });
-    return {
-      room: hex(await subtle.deriveBits(params('room'), hkdf, 256)),
-      key: await subtle.deriveKey(params('key'), hkdf, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']),
-    };
-  };
 
   const pipe = async (bytes, stream) =>
     new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
@@ -88,6 +80,50 @@ const Sync = (() => {
       { name: 'AES-GCM', iv: fromBase64(doc.iv) }, key, fromBase64(doc.ciphertext)));
     if (doc.z) bytes = await pipe(bytes, new DecompressionStream('gzip'));
     return JSON.parse(new TextDecoder().decode(bytes));
+  };
+
+  /* ---- Kimlik: ad + kod ---- */
+  const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
+
+  // Kod açık anahtardan türer: sunucudaki anahtar değiştirilirse kodla tutmaz
+  const codeOf = async (pub) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', fromBase64(pub)))]
+    .slice(0, 8).map((b) => ALPHABET[b % 32]).join('');
+
+  const createIdentity = async (name) => {
+    const pair = await crypto.subtle.generateKey(ECDH, true, ['deriveBits']);
+    const pub = toBase64(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
+    const priv = await crypto.subtle.exportKey('jwk', pair.privateKey);
+    return { name, pub, priv, code: await codeOf(pub), registered: '' };
+  };
+
+  // İki telefonun anahtarından, yalnızca o ikisinin bildiği sarma anahtarı
+  const wrapKey = async (theirPub, teamId) => {
+    const { subtle } = crypto;
+    const mine = await subtle.importKey('jwk', me.priv, ECDH, false, ['deriveBits']);
+    const theirs = await subtle.importKey('raw', fromBase64(theirPub), ECDH, false, []);
+    const shared = await subtle.deriveBits({ name: 'ECDH', public: theirs }, mine, 256);
+    const hkdf = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+    return subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: utf8.encode(`repertone:wrap:${teamId}`) },
+      hkdf, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  };
+
+  const importGroupKey = (raw) => crypto.subtle.importKey('raw', fromBase64(raw), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const newGroupKey = () => toBase64(crypto.getRandomValues(new Uint8Array(32)));
+
+  const saveName = async (value) => {
+    const name = value.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!name) { toast('Adını yaz'); return; }
+    try {
+      // Başka sekmede oluşturulmuş kimlik ezilmesin
+      me ||= JSON.parse(localStorage.getItem(ME));
+      if (me) me.name = name; else me = await createIdentity(name);
+    } catch { toast('Kod oluşturulamadı'); return; }
+    if (!saveMe()) return;
+    renderUI();
+    toast(`Kodun: ${pretty(me.code)}`);
+    // Süren bir kayıt varsa bitince yeni ad da gönderilir
+    if (config() && navigator.onLine) (registering || Promise.resolve()).catch(() => {}).then(register).catch(() => {});
+    start();
   };
 
   /* ---- Firebase ---- */
@@ -109,20 +145,46 @@ const Sync = (() => {
       await within(session.authStateReady());
       if (!session.currentUser) await within(auth.signInAnonymously(session));
       const db = store.getFirestore(instance);
-      const ref = (path) => store.doc(db, path);
+      const ref = (p) => store.doc(db, p);
       const data = (snap) => (snap.exists() ? snap.data() : null);
       backend = {
         uid: session.currentUser.uid,
-        get: async (path) => data(await within(store.getDocFromServer(ref(path)))),
-        set: (path, value) => within(store.setDoc(ref(path), value)),
-        watch: (path, next, error) => store.onSnapshot(ref(path), (snap) => { const d = data(snap); if (d) next(d); }, error),
+        get: async (p) => data(await within(store.getDocFromServer(ref(p)))),
+        set: (p, value) => within(store.setDoc(ref(p), value)),
+        remove: (p) => within(store.deleteDoc(ref(p))),
+        watch: (p, next, error) => store.onSnapshot(ref(p), (snap) => { const d = data(snap); if (d) next(d); }, error),
+        watchList: (p, next, error) => store.onSnapshot(store.collection(db, p),
+          (snap) => next(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), error),
       };
       return backend;
     })().catch((error) => { loading = null; throw error; });
     return loading;
   };
 
-  const path = (rest = '') => `teams/${team().room}${rest}`;
+  // Kodu sunucudaki rehbere yazar; ad değiştiyse günceller
+  let registering = null;
+  const register = () => {
+    registering ||= (async () => {
+      const server = await connectFirebase();
+      const markOf = (who) => `${server.uid}|${who.code}|${who.name}`;
+      const mark = markOf(me);
+      if (me.registered !== mark) {
+        const found = await server.get(`users/${me.code}`);
+        if (found && found.uid !== server.uid) {
+          // Oturum sıfırlanmış: eski kod artık bu telefonun değil
+          me = await createIdentity(me.name);
+          toast(`Kodun yenilendi: ${pretty(me.code)}`);
+        }
+        const sent = { code: me.code, name: me.name, pub: me.pub };
+        await server.set(`users/${sent.code}`, { uid: server.uid, name: sent.name, pub: sent.pub });
+        me.registered = markOf(sent);
+        saveMe();
+        renderUI();
+      }
+      return server;
+    })().finally(() => { registering = null; });
+    return registering;
+  };
 
   /* ---- Repertuvar ---- */
   // Görseller ve kişisel çalınma geçmişi gönderilmez
@@ -132,16 +194,35 @@ const Sync = (() => {
     orders: { ...Store.snapshot.orders },
   });
 
-  const counts = (library) => `${library.categories.length} liste · ${library.songs.length} şarkı`;
+  const counts = (lib) => `${lib.categories.length} liste · ${lib.songs.length} şarkı`;
 
-  const stamp = (library) => {
+  const stamp = (lib) => {
     team().lastSync = Date.now();
-    team().summary = counts(library);
+    team().summary = counts(lib);
     persist();
     renderUI();
   };
 
-  const fingerprint = async (library) => hex(await crypto.subtle.digest('SHA-256', utf8.encode(JSON.stringify(library))));
+  const fingerprint = async (value) => hex(await crypto.subtle.digest('SHA-256', utf8.encode(JSON.stringify(value))));
+
+  // Grup anahtarını her üyeye kendi anahtarıyla sarıp yazar
+  const distribute = async (server, run) => {
+    const current = team();
+    // Kendisi ayrılan ya da daveti reddeden üyeye yeniden anahtar yazılmaz
+    const staying = [];
+    for (const member of current.members) {
+      if (await server.get(path(`/members/${member.uid}`))) staying.push(member);
+      if (run !== generation) return false;
+    }
+    current.members = staying;
+    persist();
+    for (const member of current.members) {
+      const sealed = await seal({ key: current.key, name: current.name }, await wrapKey(member.pub, current.id));
+      if (run !== generation) return false;
+      await server.set(path(`/members/${member.uid}`), { ...sealed, epoch: current.epoch });
+    }
+    return run === generation;
+  };
 
   // Kurucu: repertuvarı gönder. Aynı içerik yeniden yazılmaz (force hariç).
   const push = (force = false) => inOrder(() => doPush(force));
@@ -149,40 +230,41 @@ const Sync = (() => {
     clearTimeout(pushTimer);
     if (!isOwner()) return null;
     const run = generation;
-    const library = libraryPayload();
-    const mark = await fingerprint(library);
-    if (!force && mark === team().mark) return library;
+    if (team().paused) {
+      if (!force) return null;
+      if (!confirm('Gruptaki repertuvar bu telefondakiyle değiştirilecek. Gönderilsin mi?')) return null;
+    }
+    const pause = team().paused;
+    const lib = libraryPayload();
+    const mark = await fingerprint(lib);
+    if (!force && !team().rekey && mark === team().mark) return lib;
     // Kurucunun verisi sıfırlanırsa herkesinki silinmesin
     const sent = team().sentIds || [];
-    const present = new Set(library.songs.map((s) => s.id));
+    const present = new Set(lib.songs.map((s) => s.id));
     const removed = sent.filter((id) => !present.has(id)).length;
-    if (removed >= 3 || (removed >= 2 && removed > sent.length / 2)) {
+    if (!team().paused && (removed >= 3 || (removed >= 2 && removed > sent.length / 2))) {
       if (!force) { toast('Birden çok şarkı eksik; göndermek için menüde "Şimdi Eşitle"ye dokun'); return null; }
       if (!confirm(`${removed} şarkı gruptan ve üyelerin telefonundan silinecek. Gönderilsin mi?`)) return null;
     }
-    const sealed = await seal(library);
+    const { key, epoch } = team();
+    aesKey = await importGroupKey(key);
+    const sealed = await seal(lib);
     if (sealed.ciphertext.length > MAX_CIPHER) throw new Error('too-big');
     const server = await connectFirebase();
     if (run !== generation) return null;
-    await server.set(path('/library/main'), sealed);
-    if (run !== generation) return null;
+    if (team().rekey && !(await distribute(server, run))) return null;
+    if (run !== generation || team().epoch !== epoch || team().paused !== pause) return null;
+    await server.set(path('/library/main'), { ...sealed, epoch });
+    if (run !== generation || team().epoch !== epoch) return null;
     failure = '';
+    delete team().rekey;
+    if (team().paused === pause) delete team().paused;
     team().mark = mark;
     team().sentIds = [...present];
-    stamp(library);
-    return library;
+    stamp(lib);
+    return lib;
   };
 
-  const onMode = () => {
-    const doc = pending;
-    if (Store.settings.live || !doc || !team()) return;
-    pending = null;
-    showPending();
-    receive(doc).catch(() => toast('Bekleyen güncelleme uygulanamadı'));
-  };
-
-  // Üye: gelen repertuvarı cihaza işle (kurucunun hali geçerli)
-  const receive = (doc) => inOrder(() => doReceive(doc));
   const showPending = () => ['stPending', 'libPending'].forEach((id) => { $(id).hidden = !pending; });
 
   // Sahne modunda ekran değişmesin: yeni veri Provaya dönünce işlenir
@@ -196,9 +278,43 @@ const Sync = (() => {
   const musicOf = () => new Map(Store.snapshot.songs.map((s) => [s.id,
     JSON.stringify([s.title, s.artist, s.key, s.startKey, s.lyrics, s.notes, s.rhythm, s.bpm, s.capo])]));
 
+  const onMode = () => {
+    const doc = pending;
+    if (Store.settings.live || !doc || !team()) return;
+    pending = null;
+    showPending();
+    receive(doc).catch(() => toast('Bekleyen güncelleme uygulanamadı'));
+  };
+
+  // Üye: kendisine sarılmış grup anahtarını açar. null = gruptan çıkarılmış
+  const fetchKey = async (server, teamId, ownerPub) => {
+    const mine = await server.get(`teams/${teamId}/members/${server.uid}`);
+    if (!mine) return null;
+    const { key, name } = await open(mine, await wrapKey(ownerPub, teamId));
+    return { key, name: String(name).slice(0, 40), epoch: mine.epoch };
+  };
+
+  const dropped = () => {
+    const { name } = team();
+    leave();
+    toast(`"${name}" grubundan çıkarıldın ya da grup kapatıldı. Şarkılar cihazda kaldı`);
+  };
+
+  // Üye: gelen repertuvarı cihaza işle (kurucunun hali geçerli)
+  const receive = (doc) => inOrder(() => doReceive(doc));
   const doReceive = async (doc) => {
     const run = generation;
-    const library = await open(doc);
+    if (!team() || isOwner()) return null;
+    if (doc.epoch !== team().epoch) {
+      const fresh = await fetchKey(await connectFirebase(), team().id, team().ownerPub);
+      if (run !== generation) return null;
+      if (!fresh) { dropped(); return null; }
+      Object.assign(team(), fresh);
+      persist();
+      if (fresh.epoch !== doc.epoch) return null; // kurucunun gönderimi bekleniyor
+    }
+    aesKey = await importGroupKey(team().key);
+    const lib = await open(doc);
     if (run !== generation || isOwner() || held(doc)) return null;
     pending = null;
     showPending();
@@ -208,7 +324,7 @@ const Sync = (() => {
     const before = music();
     const seen = musicOf();
     const first = !team().lastSync;
-    const result = Store.syncTeamLibrary(library, team().state);
+    const result = Store.syncTeamLibrary(lib, team().state);
     if (!result) { // kaydedilemedi: bekleyen veri kaybolmasın
       pending = doc;
       showPending();
@@ -250,16 +366,17 @@ const Sync = (() => {
       await ensureConnected();
       if (run !== generation) return;
       if (isOwner()) {
-        const library = await push(true);
-        if (library) toast(`Tüm listeler ve şarkılar gruba gönderildi (${counts(library)})`);
+        const lib = await push(true);
+        if (lib) toast(`Tüm listeler ve şarkılar gruba gönderildi (${counts(lib)})`);
       } else {
         const doc = await (await connectFirebase()).get(path('/library/main'));
         if (!doc) { toast('Grupta henüz repertuvar yok'); return; }
-        const library = await receive(doc);
-        if (library) toast(`Tüm listeler ve şarkılar eşitlendi (${counts(library)})`);
+        const lib = await receive(doc);
+        if (lib) toast(`Tüm listeler ve şarkılar eşitlendi (${counts(lib)})`);
       }
     } catch (error) {
-      toast(explain(error));
+      if (run === generation && !isOwner() && /permission/i.test(error?.code || '')) await checkMembership();
+      else toast(explain(error));
     } finally {
       busy = false;
       renderUI();
@@ -271,13 +388,25 @@ const Sync = (() => {
     unwatch = [];
   };
 
+  // İzin reddedildiyse: gerçekten çıkarıldık mı?
+  const checkMembership = async () => {
+    const run = generation;
+    try {
+      const server = await connectFirebase();
+      const mine = await server.get(path(`/members/${server.uid}`));
+      if (run === generation && !mine) { dropped(); return; }
+      if (run === generation) toast('Sunucu izin vermedi (güvenlik kurallarını kontrol et)');
+    } catch { /* bağlantı yok: sonra yeniden denenir */ }
+  };
+
   const watch = () => {
     stopWatching();
     const run = generation;
     // Dinleme koparsa artan aralıklarla yeniden bağlan
-    const lost = () => {
+    const lost = (error) => {
       stopWatching();
       renderUI();
+      if (/permission/i.test(error?.code || '')) checkMembership();
       clearTimeout(retryTimer);
       retryTimer = setTimeout(start, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 60000);
@@ -288,17 +417,25 @@ const Sync = (() => {
     }, lost));
   };
 
+  const watchInvites = async () => {
+    if (unwatchInvites) return;
+    const server = await register();
+    if (unwatchInvites) return;
+    unwatchInvites = server.watchList(`users/${me.code}/invites`, (list) => {
+      invites = list;
+      renderUI();
+    }, () => { unwatchInvites = null; });
+  };
+
   let connecting = null;
   const ensureConnected = () => {
     if (!team()) return Promise.reject(new Error('grup yok'));
-    if (backend && aesKey && (isOwner() || unwatch.length)) return Promise.resolve();
+    if (backend && (isOwner() || unwatch.length)) return Promise.resolve();
     if (connecting) return connecting;
     const job = (async () => {
       const run = generation;
-      const derived = await derive(team().code, team().password);
       await connectFirebase();
       if (run !== generation) return;
-      aesKey = derived.key;
       if (!isOwner()) { watch(); renderUI(); }
     })().finally(() => { if (connecting === job) connecting = null; });
     connecting = job;
@@ -306,13 +443,15 @@ const Sync = (() => {
   };
 
   const start = () => {
-    if (!team() || !config() || !navigator.onLine) return;
+    if (!config() || !navigator.onLine) return;
+    if (me) watchInvites().catch(() => {});
+    if (!team()) return;
     ensureConnected()
       .then(() => (isOwner() ? push() : null))
       .catch((error) => { if (isOwner()) { failure = explain(error); renderUI(); } });
   };
 
-  /* ---- Kur / katıl / ayrıl ---- */
+  /* ---- Grup kur / davet / üyeler / ayrıl ---- */
   const reset = () => {
     generation++;
     stopWatching();
@@ -325,61 +464,21 @@ const Sync = (() => {
     showPending();
   };
 
-  const enter = async (create) => {
+  const leave = () => {
+    reset();
+    delete state.team;
+    persist();
+    renderUI();
+  };
+
+  // Ortak kalıp: tek seferde bir işlem, internet gerekli, hata bildirilir
+  const action = async (job) => {
     if (busy) return;
-    const name = $('teamName').value.trim().slice(0, 40);
-    const password = $('teamPassword').value;
-    if (!name) { toast('Grup adı gerekli'); return; }
-    if (password.length < MIN_PASSWORD) { toast(`Şifre en az ${MIN_PASSWORD} karakter olmalı`); return; }
     if (!navigator.onLine) { toast('İnternet yok'); return; }
-    const code = normalizeCode(name);
     busy = true;
     renderUI();
     try {
-      const { room, key } = await derive(code, password);
-      const server = await connectFirebase();
-      const found = await server.get(`teams/${room}`);
-      if (create) {
-        if (found) { toast('Bu ad ve şifreyle bir grup var; “Katıl”a dokun'); return; }
-        const meta = await seal({ name }, key);
-        await server.set(`teams/${room}`, { ownerUid: server.uid, ...meta });
-        reset();
-        aesKey = key;
-        state.team = { name, code, password, room, role: 'owner' };
-        persist();
-        await push(true);
-        toast('Grup kuruldu ve repertuvar yüklendi');
-      } else {
-        let meta = null;
-        try { if (found) meta = await open(found, key); } catch { /* yanlış şifre */ }
-        if (!meta) { toast('Grup bulunamadı veya şifre hatalı'); return; }
-        const doc = await server.get(`teams/${room}/library/main`);
-        const library = doc ? await open(doc, key) : null;
-        const owner = found.ownerUid === server.uid;
-        reset();
-        aesKey = key;
-        state.team = {
-          name: String(meta.name).slice(0, 40), code, password, room,
-          role: owner ? 'owner' : 'member', state: { songIds: [], categories: [] },
-        };
-        persist();
-        if (owner) {
-          // Kurucu aynı cihazdan geri dönüyor: önce birleştir, sonra gönder
-          if (library) {
-            const keep = confirm('Gruptaki repertuvar bu telefondakiyle birleştirilsin mi?\n\nTamam: birleştir (silinmiş şarkılar geri gelebilir).\nİptal: gruba yalnızca bu telefondaki gönderilsin.');
-            if (keep) Store.merge(Store.parseData(library), true);
-            // Eksilen şarkı varsa gönderimden önce ayrıca onay istenir
-            else state.team.sentIds = library.songs.map((s) => s.id);
-          }
-          Library.render();
-          await push(true);
-        } else {
-          if (doc) await receive(doc);
-          watch();
-        }
-        toast('Gruba katıldın');
-      }
-      $('teamPassword').value = '';
+      await job();
     } catch (error) {
       toast(explain(error));
     } finally {
@@ -388,77 +487,232 @@ const Sync = (() => {
     }
   };
 
-  const leave = () => {
-    reset();
-    delete state.team;
-    persist();
-    renderUI();
+  const createTeam = () => {
+    const name = $('teamName').value.trim().slice(0, 40);
+    if (!me) { toast('Önce adını kaydet'); return; }
+    if (!name) { toast('Grup adı gerekli'); return; }
+    action(async () => {
+      const server = await register();
+      const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+      const key = newGroupKey();
+      await server.set(`teams/${id}`, { ownerUid: server.uid, ownerPub: me.pub });
+      reset();
+      state.team = { id, name, key, epoch: 1, role: 'owner', members: [] };
+      persist();
+      $('teamName').value = '';
+      await push(true);
+      toast('Grup kuruldu. Üyeleri kodlarıyla ekle');
+    });
   };
 
-  // Kütüphane topluca değiştirilmeden önce: kurucuysa bağlantıyı kes
+  const addMember = () => {
+    const code = cleanCode($('memberCode').value);
+    if (code.length !== 8) { toast('Kod 8 karakter olmalı, örnek K7M4-Q2XD'); return; }
+    action(async () => {
+      const server = await register();
+      const run = generation;
+      if (code === me.code) { toast('Bu senin kodun'); return; }
+      if (team().members.length >= MAX_MEMBERS) { toast(`En çok ${MAX_MEMBERS} üye eklenebilir`); return; }
+      const user = await server.get(`users/${code}`);
+      if (run !== generation) return;
+      if (!user || await codeOf(user.pub) !== code) { toast('Bu kodla kimse bulunamadı. Arkadaşın uygulamayı internete bağlıyken açsın'); return; }
+      const name = String(user.name).slice(0, 40);
+      if (!confirm(`${name} (${pretty(code)}) gruba eklensin mi?`)) return;
+      await inOrder(async () => {
+        if (run !== generation) return;
+        const current = team();
+        const member = { uid: user.uid, code, name, pub: user.pub };
+        const sealed = await seal({ key: current.key, name: current.name }, await wrapKey(user.pub, current.id));
+        if (run !== generation) return;
+        // Yazma yarıda kalsa da kurucu üyeyi görsün ve çıkarabilsin
+        team().members = [...team().members.filter((m) => m.uid !== user.uid && m.code !== code), member];
+        persist();
+        renderUI();
+        await server.set(path(`/members/${user.uid}`), { ...sealed, epoch: current.epoch });
+        await server.set(`users/${code}/invites/${current.id}`, { ownerName: me.name, at: Date.now() });
+        if (run !== generation) return;
+        $('memberCode').value = '';
+        toast(`${name} eklendi; davet onun telefonunda görünecek`);
+      });
+    });
+  };
+
+  const removeMember = (member) => {
+    if (!confirm(`${member.name} gruptan çıkarılsın mı? Yeni güncellemeleri göremez; daha önce inen şarkılar telefonunda kalır.`)) return;
+    action(async () => {
+      const server = await register();
+      const run = generation;
+      await inOrder(async () => {
+        if (run !== generation) return;
+        await server.remove(path(`/members/${member.uid}`));
+        await server.remove(`users/${member.code}/invites/${team().id}`);
+        // Yeni anahtar: önce cihaza kaydedilir, yarıda kalırsa sonraki gönderim tamamlar
+        const current = team();
+        current.members = current.members.filter((m) => m.uid !== member.uid);
+        current.key = newGroupKey();
+        current.epoch += 1;
+        current.rekey = true;
+        persist();
+      });
+      await push();
+      toast(`${member.name} gruptan çıkarıldı`);
+    });
+  };
+
+  const dropInvite = async (server, invite) => server.remove(`users/${me.code}/invites/${invite.id}`);
+
+  const accept = (invite) => {
+    if (team()?.id === invite.id) { action(async () => dropInvite(await register(), invite)); return; }
+    if (team()) { toast(`Önce "${team().name}" grubundan ayrıl`); return; }
+    action(async () => {
+      const server = await register();
+      // Yalnızca "izin yok" geçersiz davettir; bağlantı hatasında davet silinmez
+      const info = await server.get(`teams/${invite.id}`).catch((error) => {
+        if (/permission/i.test(error?.code || '')) return null;
+        throw error;
+      });
+      const got = info && await fetchKey(server, invite.id, info.ownerPub);
+      if (!got) {
+        await server.remove(`users/${me.code}/invites/${invite.id}`);
+        toast('Davet artık geçerli değil');
+        return;
+      }
+      // Kurucunun adı beyandır; kodu anahtarından hesaplanır
+      const founder = pretty(await codeOf(info.ownerPub));
+      if (!confirm(`"${got.name}" grubuna katılınsın mı?\nGrup kurucusunun kodu: ${founder}`)) return;
+      reset();
+      state.team = {
+        id: invite.id, role: 'member', ownerPub: info.ownerPub,
+        ...got, state: { songIds: [], categories: [] },
+      };
+      persist();
+      await server.remove(`users/${me.code}/invites/${invite.id}`);
+      watch();
+      const doc = await server.get(path('/library/main'));
+      if (doc) await receive(doc);
+      toast('Gruba katıldın');
+    });
+  };
+
+  const decline = (invite) => action(async () => {
+    const server = await register();
+    // Zaten üye olunan grubun tekrar daveti reddedilirse üyelik silinmez
+    if (team()?.id !== invite.id) await server.remove(`teams/${invite.id}/members/${server.uid}`);
+    await dropInvite(server, invite);
+  });
+
+  const quit = () => {
+    if (!team()) return;
+    const owner = isOwner();
+    if (!confirm(owner ? 'Grup kapatılsın mı? Üyeler güncelleme alamaz. Şarkılar herkesin cihazında kalır.' : 'Gruptan ayrılınsın mı? Şarkılar cihazda kalır.')) return;
+    action(async () => {
+      const server = await connectFirebase();
+      const run = generation;
+      const clean = () => inOrder(async () => {
+        if (run !== generation) return;
+        const uids = owner ? team().members.map((m) => m.uid) : [server.uid];
+        for (const uid of uids) await server.remove(path(`/members/${uid}`));
+        if (owner) {
+          for (const m of team().members) await server.remove(`users/${m.code}/invites/${team().id}`);
+        }
+      });
+      try {
+        await clean();
+      } catch (error) {
+        // Sunucu bu telefonu artık tanımıyor: yine de cihazdan ayrıl
+        if (!/permission/i.test(error?.code || '')) throw error;
+        toast('Sunucu bu telefonu tanımıyor; grup yalnızca bu cihazdan kaldırıldı');
+      }
+      leave();
+    });
+  };
+
+  // Kütüphane topluca değiştirilmeden önce: kurucunun otomatik gönderimi durur
   const beforeReplace = () => {
     if (!isOwner()) return;
-    leave();
-    toast('Grup bağlantısı kesildi');
+    clearTimeout(pushTimer);
+    team().paused = (team().paused || 0) + 1;
+    persist();
+    toast('Gruba göndermek için menüde "Şimdi Eşitle"ye dokun');
   };
 
   /* ---- Arayüz ---- */
+  const button = (className, text, onclick) => {
+    const b = el('button', className, text);
+    b.type = 'button';
+    b.disabled = busy;
+    b.onclick = onclick;
+    return b;
+  };
+
   function renderUI() {
     const current = team();
     const ready = Boolean(config());
-    $('teamJoin').hidden = Boolean(current);
+    $('nameCard').hidden = Boolean(me);
+    $('meCode').textContent = me ? `${me.name} · ${pretty(me.code)}` : 'Adını kaydedince kodun oluşur';
+    if (document.activeElement !== $('meName')) $('meName').value = me?.name || '';
+    $('btnMeCopy').hidden = !me;
+
+    $('invites').replaceChildren(...invites.map((invite) => {
+      const card = el('div', 'invite');
+      const row = el('div', 'trash-actions');
+      row.append(button('btn accent', 'Kabul et', () => accept(invite)), button('btn', 'Reddet', () => decline(invite)));
+      card.append(el('b', '', `${String(invite.ownerName).slice(0, 40)} seni gruba ekledi`), row);
+      return card;
+    }));
+
+    $('teamNew').hidden = Boolean(current);
     $('teamPanel').hidden = !current;
     $('teamNote').hidden = ready;
-    ['btnTeamCreate', 'btnTeamJoin'].forEach((id) => { $(id).disabled = busy || !ready; });
-    ['btnSyncNow', 'btnTeamLeave'].forEach((id) => { $(id).disabled = busy; });
+    $('btnTeamCreate').disabled = busy || !ready;
+    ['btnSyncNow', 'btnTeamLeave', 'btnMemberAdd'].forEach((id) => { $(id).disabled = busy; });
     if (!current) return;
+    const owner = isOwner();
     $('teamTitle').textContent = current.name;
-    $('teamRole').textContent = isOwner() ? 'Kurucu' : 'Üye';
+    $('teamRole').textContent = owner ? 'Grup kurucusu' : 'Üye';
+    $('btnTeamLeave').textContent = owner ? 'Grubu Kapat' : 'Gruptan Ayrıl';
+    $('teamMembers').hidden = !owner;
+    if (owner) {
+      $('memberList').replaceChildren(...current.members.map((member) => {
+        const item = el('li', 'member');
+        item.append(el('span', '', `${member.name} · ${pretty(member.code)}`), button('btn danger', 'Çıkar', () => removeMember(member)));
+        return item;
+      }));
+    }
     $('teamStatus').textContent = busy ? 'Eşitleniyor…'
       : failure ? `Gönderilemedi: ${failure}`
+      : current.paused ? 'Otomatik gönderim durdu: "Şimdi Eşitle"ye dokun'
       : current.lastSync
         ? `Son eşitleme: ${new Date(current.lastSync).toLocaleTimeString('tr', { hour: '2-digit', minute: '2-digit' })} · ${current.summary}`
         : 'Henüz eşitlenmedi';
   }
 
-  const copyInvite = async () => {
-    const { name, password } = team();
-    // Bağlantıda şifre yoktur; yalnızca grup adını doldurur
-    const link = `${location.origin}${location.pathname}#davet=${encodeURIComponent(name)}`;
-    const text = `Repertone grup daveti\n${link}\nGrup adı: ${name}\nŞifre: ${password}`;
+  const copyCode = async () => {
+    const text = `Repertone kodum: ${pretty(me.code)} (${me.name})`;
     try {
       await navigator.clipboard.writeText(text);
-      toast('Davet bilgisi kopyalandı');
+      toast('Kodun kopyalandı');
     } catch {
       prompt('Kopyala:', text);
     }
   };
 
-  const openInvite = () => {
-    const match = location.hash.match(/^#davet=(.+)$/);
-    if (!match) return;
-    history.replaceState(history.state, '', location.pathname + location.search);
-    let name = '';
-    try { name = decodeURIComponent(match[1]).slice(0, 40); } catch { return; }
-    if (team()) { toast(`Zaten "${team().name}" grubundasın; önce gruptan ayrıl`); return; }
-    if (Store.settings.live) { toast('Katılmak için Prova moduna geç, sonra daveti yeniden aç'); return; }
-    $('teamName').value = name;
-    if (!$('menuDialog').open) $('menuDialog').showModal();
-    $('teamName').scrollIntoView({ block: 'center' });
-    toast(config() ? 'Şifreyi yazıp "Katıl"a dokun' : 'Grup paylaşımı henüz kurulmadı');
-  };
+  const read = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 
   const init = () => {
-    try { state = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { state = {}; }
-    $('btnTeamCreate').onclick = () => enter(true);
-    $('btnTeamJoin').onclick = () => enter(false);
-    $('teamPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter' && config()) enter(false); });
+    state = read(KEY) || {};
+    // Eski şifreli grup kaydı bu sürümde geçersiz
+    if (state.team && !state.team.id) delete state.team;
+    me = read(ME);
+    $('btnNameSave').onclick = () => saveName($('nameInput').value);
+    $('btnMeSave').onclick = () => saveName($('meName').value);
+    [['nameInput', 'btnNameSave'], ['meName', 'btnMeSave'], ['teamName', 'btnTeamCreate'], ['memberCode', 'btnMemberAdd']]
+      .forEach(([input, btn]) => $(input).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $(btn).click(); } }));
+    $('btnMeCopy').onclick = copyCode;
+    $('btnTeamCreate').onclick = createTeam;
+    $('btnMemberAdd').onclick = addMember;
     $('btnSyncNow').onclick = syncNow;
-    $('btnTeamInvite').onclick = copyInvite;
-    $('btnTeamLeave').onclick = () => {
-      const warning = isOwner() ? ' Bu cihaz kurucu; aynı ad ve şifreyle “Katıl” diyerek dönebilirsin.' : '';
-      if (confirm(`Gruptan ayrılınsın mı? Şarkılar cihazda kalır.${warning}`)) leave();
-    };
+    $('btnTeamLeave').onclick = quit;
     Store.onChange = () => {
       if (!isOwner()) return;
       clearTimeout(pushTimer);
@@ -469,18 +723,17 @@ const Sync = (() => {
     };
     window.addEventListener('online', start);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) start(); });
-    // Başka sekmede grup değiştiyse bu sekme eski yetkiyle göndermesin
+    // Başka sekmede ad ya da grup değiştiyse bu sekme eski bilgiyle yazmasın
     window.addEventListener('storage', (e) => {
+      if (e.key === ME) { me = read(ME); renderUI(); }
       if (e.key !== KEY) return;
-      const previous = team()?.room;
-      try { state = JSON.parse(e.newValue) || {}; } catch { state = {}; }
-      if (team()?.room !== previous) { reset(); start(); }
+      const previous = team()?.id;
+      state = read(KEY) || {};
+      if (team()?.id !== previous) { reset(); start(); }
       renderUI();
     });
-    window.addEventListener('hashchange', openInvite);
     renderUI();
     start();
-    openInvite();
   };
 
   return { init, beforeReplace, onMode };
