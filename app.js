@@ -1128,7 +1128,7 @@ const Library = (() => {
     return { snippet: (line || '').trim() };
   };
 
-  /* ---- Şarkı menüsü: uzun basma veya ⋯ ---- */
+  /* ---- Şarkı menüsü: uzun basma ---- */
   let menuId = null;
   let held = false; // uzun basmadan sonraki tıklama şarkıyı açmasın
 
@@ -1208,14 +1208,21 @@ const Library = (() => {
     main.append(el('span', 'card-title', song.title), el('span', 'card-artist', song.artist));
     if (snippet) main.append(el('span', 'card-snippet', `“${snippet}”`));
     const badges = el('span', 'badges');
-    badges.append(el('span', 'badge key', song.key), el('span', 'badge', song.rhythm), el('span', 'badge played', Plays.ago(song)));
+    badges.append(el('span', 'badge', song.rhythm), el('span', 'badge played', Plays.ago(song)));
     main.append(badges);
-    btn.append(main);
+    // Ton karosu: uzun yazımlar ("Re Minör") harfe çevrilir
+    const found = song.key.length > 4 ? Karar.parse(song.key) : null;
+    const tile = el('span', 'key-tile', found
+      ? Music.noteName(found.pc, Music.flatsFor(found.pc, found.minor)) + (found.minor ? 'm' : '')
+      : song.key || '♪');
+    if (!song.key) tile.setAttribute('aria-hidden', 'true');
+    btn.append(tile, main);
     btn.onclick = (e) => {
       if (held && e.detail) { held = false; return; }
       Stage.open(song.id);
     };
     longPress(btn, song.id);
+    btn.setAttribute('aria-description', 'Seçenekler için basılı tut');
     li.append(btn);
     if (song.referenceUrl) {
       const link = el('a', 'btn listen');
@@ -1226,12 +1233,6 @@ const Library = (() => {
       link.append(UI.icon('headphones'), 'Dinle');
       li.append(link);
     }
-    const more = el('button', 'btn card-more');
-    more.type = 'button';
-    more.setAttribute('aria-label', `${song.title}: seçenekler`);
-    more.append(UI.icon('more'));
-    more.onclick = () => openMenu(song.id);
-    li.append(more);
     return li;
   };
 
@@ -1916,6 +1917,7 @@ const Scroller = (() => {
   let lastTime = 0;
   let holdUntil = 0;
   let touching = false;
+  let finishedAt = -10;
 
   const pxPerSecond = () => (6 + (speed - 1) * 7) * (Store.settings.fontSize / 20);
   const atEnd = () => box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
@@ -1937,27 +1939,34 @@ const Scroller = (() => {
       position += pxPerSecond() * dt;
       box.scrollTop = position;
       expected = box.scrollTop;
-      if (atEnd()) { stop(); return; }
+      if (atEnd()) { stop(); finishedAt = box.scrollTop; return; }
     }
     frame = requestAnimationFrame(tick);
   };
 
   const start = () => {
-    if (box.scrollHeight - box.clientHeight < 4) { Util.toast('Kaydırılacak içerik yok'); return; }
-    if (atEnd()) box.scrollTop = 0;
+    const nothing = () => Util.toast('Kaydırılacak içerik yok');
+    if (box.scrollHeight - box.clientHeight < 4) { nothing(); return; }
+    // Sona gelip durduysa baştan başlar
+    const ended = atEnd() || Math.abs(box.scrollTop - finishedAt) < 3;
+    finishedAt = -10;
     running = true;
     holdUntil = 0;
     touching = false;
     onChange(true);
+    // Tuşlar gizlenince ekrana sığan kısa şarkı
+    if (box.scrollHeight - box.clientHeight < 4) { stop(); nothing(); return; }
+    if (ended) box.scrollTop = 0;
     sync();
     lastTime = performance.now();
     frame = requestAnimationFrame(tick);
   };
 
   const stop = () => {
+    const was = running;
     running = false;
     cancelAnimationFrame(frame);
-    onChange(false);
+    if (was) onChange(false);
   };
 
   const init = (element, listener) => {
@@ -1975,6 +1984,9 @@ const Scroller = (() => {
   };
 
   return {
+    resync() { if (running) sync(); },
+    rewind() { finishedAt = -10; },
+    get running() { return running; },
     init, stop,
     toggle: () => (running ? stop() : start()),
     set speed(v) { speed = v; },
@@ -2138,7 +2150,6 @@ const Stage = (() => {
     $('stTitle').textContent = song.title;
     const key = Karar.shift(song.key, steps);
     $('stKey').textContent = key || (steps > 0 ? `+${steps}` : steps || 'Ton');
-    $('stStrip').textContent = [song.title, Store.settings.chords && key, song.rhythm, '▾'].filter(Boolean).join(' · ');
     $('stSub').textContent = [
       song.rhythm,
       song.bpm && `${song.bpm} BPM`,
@@ -2185,18 +2196,119 @@ const Stage = (() => {
     });
   };
 
+  /* ---- Görünüm: şarkı öne çıksın ----
+     compact: aşağı inince üst bölüm tek satır. immersive: çalarken üst ve alt tamamen gizli. */
+  const REVEAL_MS = 4000;
+  let revealTimer = 0;
+  let lastTop = 0;
+  let userScrollAt = -Infinity;
+
   // Menü gizlenip açılırken okunan satır yerinde kalsın
-  const setCompact = (compact) => {
+  const keepLine = (change) => {
     const box = $('stScroll');
-    const before = box.getBoundingClientRect().top;
-    $('stageView').classList.toggle('compact', compact);
-    const delta = box.getBoundingClientRect().top - before;
+    const sheet = box.querySelector('.sheet');
+    const before = sheet.getBoundingClientRect().top;
+    change($('stageView').classList);
+    const delta = sheet.getBoundingClientRect().top - before;
     if (delta) box.scrollTop += delta;
+    lastTop = box.scrollTop;
+    Scroller.resync();
+  };
+
+  const setCompact = (compact) => keepLine((c) => c.toggle('compact', compact));
+  const immersive = () => $('stageView').classList.contains('immersive');
+
+  const bars = () => [...$('stageView').querySelectorAll('.stage-top, .stage-bottom, .tools-fab')];
+  let pressing = false;
+
+  const hideControls = () => {
+    clearTimeout(revealTimer);
+    showPop();
+    // Gizlenecek tuştaki odak şarkıya geçer
+    if (bars().some((bar) => bar.contains(document.activeElement))) $('stScroll').focus({ preventScroll: true });
+    keepLine((c) => c.add('immersive', 'compact'));
+  };
+
+  // Açık kutu ya da pencere varken tuşlar gizlenmez
+  const armHide = () => {
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => {
+      if (!Scroller.running) return;
+      const busy = pressing || document.querySelector('dialog[open]') || POPS.some(([, pop]) => !$(pop).hidden)
+        || bars().some((bar) => bar.querySelector(':focus-visible'));
+      if (busy) armHide();
+      else hideControls();
+    }, REVEAL_MS);
+  };
+
+  const reveal = () => {
+    keepLine((c) => c.remove('immersive'));
+    armHide();
+  };
+
+  const onPlayState = (playing) => {
+    clearTimeout(revealTimer);
+    if (playing) { hideControls(); return; }
+    const box = $('stScroll');
+    const atTop = box.scrollTop < 40;
+    keepLine((c) => {
+      c.remove('immersive');
+      if (atTop) c.remove('compact');
+    });
+    if (atTop) box.scrollTop = lastTop = 0;
+  };
+
+  const initView = () => {
+    const box = $('stScroll');
+    const touched = () => { userScrollAt = performance.now(); };
+    ['touchstart', 'touchmove', 'wheel'].forEach((type) => box.addEventListener(type, touched, { passive: true }));
+    box.addEventListener('scroll', () => {
+      const top = box.scrollTop;
+      const down = top > lastTop + 2;
+      // Çok yavaş sürüklemede de birikim sayılsın
+      if (Math.abs(top - lastTop) > 2) lastTop = top;
+      if (Scroller.running || editingChords) return;
+      const view = $('stageView').classList;
+      // En başa dönüş her yolla (parmak, klavye, kaydırma çubuğu) başlığı açar
+      if (view.contains('compact')) {
+        if (top <= 2) view.remove('compact');
+        return;
+      }
+      // Parmak savurması bitene kadar (1,5 sn) kullanıcı kaydırması sayılır
+      if (performance.now() - userScrollAt > 1500) return;
+      const head = box.offsetTop;
+      // Kısa şarkıda üst bölüm oynamasın
+      if (down && top > head + 40 && box.scrollHeight - box.clientHeight > head * 2 + 80) {
+        showPop();
+        setCompact(true);
+      }
+    }, { passive: true });
+    // Çalarken ilk dokunuş yalnızca tuşları getirir
+    box.addEventListener('click', (e) => {
+      if (!Scroller.running || !immersive()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      reveal();
+    }, true);
+    const rearm = () => { if (Scroller.running && !immersive()) armHide(); };
+    ['pointerdown', 'input', 'keydown', 'focusin'].forEach((type) => $('stageView').addEventListener(type, rearm));
+    $('stageView').addEventListener('pointerdown', (e) => { pressing = Boolean(e.target.closest('.stage-top, .stage-bottom')); });
+    ['pointerup', 'pointercancel'].forEach((type) => window.addEventListener(type, () => { pressing = false; rearm(); }));
+    const title = $('stageView').querySelector('.stage-info');
+    const expand = () => { if ($('stageView').classList.contains('compact')) setCompact(false); };
+    title.addEventListener('click', expand);
+    title.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      expand();
+    });
   };
 
   /* ---- Akor düzenleme ---- */
   const setEditing = (on) => {
     editingChords = on;
+    if (on) $('stageView').classList.remove('compact', 'immersive');
     undoStack = [];
     $('stageView').classList.toggle('chord-edit', on);
     $('btnUndo').disabled = true;
@@ -2311,7 +2423,10 @@ const Stage = (() => {
     $('speed').value = song.scrollSpeed;
     $('speedVal').textContent = song.scrollSpeed;
     render();
-    $('stScroll').scrollTop = 0;
+    // Yeni şarkı, başlığı açık olarak en baştan gelir
+    $('stageView').classList.remove('compact', 'immersive');
+    $('stScroll').scrollTop = lastTop = 0;
+    Scroller.rewind();
   };
 
   const show = (id) => {
@@ -2373,8 +2488,6 @@ const Stage = (() => {
       old = Util.el('div', 'leaf');
       old.setAttribute('aria-hidden', 'true');
       old.inert = true;
-      old.style.top = `${box.offsetTop}px`;
-      old.style.height = `${box.offsetHeight}px`;
       const inner = Util.el('div', 'leaf-page');
       inner.append(page);
       old.append(inner);
@@ -2382,6 +2495,8 @@ const Stage = (() => {
     change();
     if (old) {
       leaf = old;
+      leaf.style.top = `${box.offsetTop}px`;
+      leaf.style.height = `${box.offsetHeight}px`;
       $('stageView').append(leaf);
       leaf.firstChild.addEventListener('animationend', endTurn);
     } else {
@@ -2567,8 +2682,9 @@ const Stage = (() => {
       UI.label($('btnPlay'), playing ? 'pause' : 'play');
       $('btnPlay').setAttribute('aria-label', playing ? 'Kaydırmayı durdur' : 'Kaydırmayı başlat');
       showPop();
-      setCompact(playing);
+      onPlayState(playing);
     });
+    initView();
     initSection();
     initChordEdit();
     initSwipe();
@@ -2578,7 +2694,6 @@ const Stage = (() => {
     $('btnSaveKey').onclick = saveKey;
     $('btnPlayed').onclick = markPlayed;
     $('btnKararTone').onclick = playKarar;
-    $('stStrip').onclick = () => setCompact(false);
     POPS.forEach(([button, pop]) => {
       $(button).onclick = () => {
         const opening = $(pop).hidden;

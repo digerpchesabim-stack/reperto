@@ -90,7 +90,7 @@
   <section id="stageView" class="stage" hidden>
     <header class="stage-top">
       <button type="button" id="btnBack" class="btn icon" aria-label="Geri"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg></button>
-      <div class="stage-info">
+      <div class="stage-info" tabindex="0" title="Üst menüyü aç">
         <h2 id="stTitle"></h2>
         <div id="stSub" class="stage-sub"></div>
       </div>
@@ -121,11 +121,10 @@
             <button type="button" id="btnFontUp" class="btn">A+</button>
           </div>
         </div>
-        <a id="stListen" class="btn" data-icon="headphones" target="_blank" rel="noopener noreferrer" hidden>Dinle</a>
+        <a id="stListen" class="btn" data-icon="headphones" title="Dinle" target="_blank" rel="noopener noreferrer" hidden>Dinle</a>
       </div>
       <div id="popKey" class="pop column key-pop" hidden></div>
     </header>
-    <button type="button" id="stStrip" class="stage-strip" aria-label="Üst menüyü göster"></button>
 
     <div id="stScroll" class="stage-scroll" tabindex="-1">
       <article class="sheet">

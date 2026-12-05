@@ -363,25 +363,6 @@ input[type="range"] { accent-color: var(--accent-primary); width: 100%; min-heig
   box-shadow: var(--shadow-card);
 }
 
-/* Kaydırma sırasında üst menü yerine ince şerit */
-.stage-strip {
-  display: none;
-  width: 100%;
-  min-height: 32px;
-  padding: calc(4px + env(safe-area-inset-top)) 12px 4px;
-  border: 0;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: .8rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.stage.compact .stage-top { display: none; }
-.stage.compact .stage-strip { display: block; }
-
 .stage-scroll {
   flex: 1;
   overflow-y: auto;
@@ -599,7 +580,6 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); }
 .song-list { gap: 8px; padding-bottom: calc(90px + env(safe-area-inset-bottom)); }
 .card { padding: 12px 14px; box-shadow: var(--shadow-card); transition: border-color .15s; }
 .card-title { font-size: 1.05rem; font-weight: 650; }
-.card .badge.key { background: var(--chord-bg); }
 .card .badge:not(.key) { background: transparent; }
 .card .badge { border: 1px solid var(--border-color); border-radius: 999px; padding: 3px 10px; font-size: .8rem; }
 h4 { margin: 6px 0 -4px; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
@@ -699,11 +679,20 @@ a.btn { color: var(--text-primary); text-decoration: none; }
 .karar-pop .btn { justify-content: center; padding-inline: 4px; }
 .karar-pop .btn[aria-pressed="true"] { color: var(--chord-color); border-color: var(--chord-color); background: var(--chord-bg); font-weight: 700; }
 .karar-pop .wide { grid-column: 1 / -1; }
-/* Kaydırırken karar sesi görünür kalır */
-.stage.compact .stage-top { display: flex; padding-bottom: 6px; }
-.stage.compact .stage-top > :not(.karar-row) { display: none; }
+/* Aşağı inince üst bölüm tek satır: geri, şarkı adı, karar, karar sesi */
+.stage.compact .stage-top { flex-wrap: nowrap; padding-bottom: 6px; }
+.stage.compact .stage-top > :not(#btnBack, .stage-info, .karar-row) { display: none; }
+.stage.compact .stage-info { cursor: pointer; }
+.stage.compact .stage-info h2 { font-size: 1rem; }
+.stage.compact .stage-sub { display: none; }
+.stage.compact .karar-row { position: static; flex: none; order: 0; }
 .stage.compact #btnKarar, .stage.compact #btnKararTone { min-height: 42px; height: 42px; }
+.stage.compact #btnKarar { flex: none; font-size: 0; padding: 0 10px; }
+.stage.compact #kararName { font-size: .95rem; }
 .stage.compact #btnKararTone { width: 42px; }
+/* Çalarken yalnızca şarkı */
+.stage.immersive :is(.stage-top, .stage-bottom, .tools-fab) { display: none; }
+.stage.immersive .stage-scroll { padding-top: env(safe-area-inset-top); }
 .chord-edit .karar-row { display: none; }
 @media (max-height: 480px) {
   #btnKarar, #btnKararTone { min-height: 40px; height: 40px; }
@@ -712,7 +701,6 @@ a.btn { color: var(--text-primary); text-decoration: none; }
   .karar-pop { grid-template-columns: repeat(4, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { #btnKararTone .dot { animation: none !important; } }
-.stage.compact .stage-strip { padding-top: 4px; }
 
 /* ---------- Bölümler: nakarat vurgulu, diğerleri soluk ---------- */
 .line.section.verse { min-height: .5em; }
@@ -733,7 +721,6 @@ a.btn { color: var(--text-primary); text-decoration: none; }
 
 /* ---------- Şarkı menüsü ---------- */
 .song-item .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-.card-more { flex: none; min-width: 40px; padding: 0 6px; background: var(--bg-surface); }
 #cardDialog h3 { min-width: 0; overflow-wrap: anywhere; }
 #cardDialog[open] { display: flex; flex-direction: column; }
 #songMenuLists:empty { display: none; }
@@ -758,3 +745,36 @@ a.btn { color: var(--text-primary); text-decoration: none; }
 @keyframes leaf-in { from { transform: perspective(1400px) rotateY(-80deg); box-shadow: var(--shadow-card); opacity: .4; } to { transform: perspective(1400px) rotateY(0); opacity: 1; } }
 .stage-scroll.turn-fade { animation: leaf-fade .2s ease-out; }
 @keyframes leaf-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- Kabartmalı görünüm (yalnız tema değişkenleri) ---------- */
+:root {
+  --lift: inset 0 1px 0 color-mix(in srgb, #fff 14%, transparent), 0 3px 0 color-mix(in srgb, var(--bg-main) 55%, #000), 0 5px 10px rgba(0, 0, 0, .28);
+  --sunk: inset 0 2px 5px rgba(0, 0, 0, .35);
+}
+[data-theme="gunduz-provasi"] { --lift: inset 0 1px 0 #fff, 0 3px 0 var(--border-color), 0 5px 12px rgba(60, 40, 20, .14); --sunk: inset 0 2px 5px rgba(60, 40, 20, .2); }
+.btn, .chip, .tone, .card { background-image: linear-gradient(180deg, color-mix(in srgb, #fff 7%, transparent), transparent 55%, color-mix(in srgb, #000 8%, transparent)); }
+.lib-bar .btn, .stage-bottom .btn, .stage-tools > .btn, .stage-tools .pop-wrap > .btn, .karar-row > .btn, #btnPlayed, .listen, .transpose, .chip, .tone { box-shadow: var(--lift); }
+.btn:active:not(:disabled), .chip:active, .tone:active { transform: translateY(2px); box-shadow: var(--sunk); }
+.tone[aria-pressed="true"], .btn[aria-pressed="true"] { box-shadow: var(--sunk); }
+.head-actions .btn, .stage-top > .btn, .stage-top > .pop-wrap > .btn { background-image: none; }
+.chips, .tones { padding-bottom: 6px; }
+.song-list { gap: 12px; }
+.card { justify-content: flex-start; gap: 14px; border-radius: 16px; box-shadow: var(--lift); }
+.card:active { transform: translateY(2px); box-shadow: var(--sunk); }
+.key-tile {
+  flex: none; width: 54px; height: 54px; display: grid; place-items: center; overflow: hidden; border-radius: 14px;
+  font-weight: 800; font-size: 1.1rem; white-space: nowrap; color: var(--chord-color); background: var(--chord-bg);
+  border: 1px solid color-mix(in srgb, var(--chord-color) 45%, transparent); box-shadow: var(--sunk);
+}
+.listen { border-radius: 16px; }
+/* Üstteki açılır kutular alt çubuğun önünde kalır */
+.stage-top, .stage-bottom { box-shadow: 0 4px 14px rgba(0, 0, 0, .18); z-index: 3; }
+.stage-top { z-index: 4; }
+.stage-bottom { position: relative; }
+.btn.play { width: 56px; height: 52px; border-radius: 999px; }
+@media (max-width: 480px) { #stListen { font-size: 0; width: 44px; padding: 0; } }
+@media (prefers-reduced-motion: reduce) { .btn:active, .chip:active, .tone:active, .card:active { transform: none !important; } }
+@media (max-width: 480px) {
+  .stage-tools { gap: 6px; }
+  .transpose #stKey { max-width: 88px; padding: 0 6px; overflow: hidden; font-size: .85rem; }
+}
