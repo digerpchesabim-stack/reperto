@@ -1336,6 +1336,17 @@ const Library = (() => {
   const { $, el, fold, toast } = Util;
   let category = ''; // '' = Tümü
   let tone = null;   // karar sesi (0-11), null = tüm tonlar
+  let artist = '';   // sanatçı süzgeci (katlanmış yazı), '' = yok
+  let artistName = '';
+  const byArtist = (s) => !artist || fold(s.artist).trim().replace(/\s+/g, ' ') === artist;
+  const setArtist = (name) => {
+    const key = fold(name).trim().replace(/\s+/g, ' ');
+    artist = key; artistName = key ? String(name).trim() : '';
+    if (key) { category = ''; tone = null; }
+    reordering = false;
+    clearSearch();
+    render();
+  };
   let reordering = false;
 
   const chip = (label, name) => {
@@ -1343,7 +1354,7 @@ const Library = (() => {
     const btn = el('button', '', label);
     btn.type = 'button';
     btn.setAttribute('aria-pressed', String(category === name));
-    btn.onclick = () => { category = name; reordering = false; render(); };
+    btn.onclick = () => { category = name; artist = ''; reordering = false; render(); };
     wrap.append(btn);
     if (name && category === name) {
       const del = el('button', 'chip-del');
@@ -1604,7 +1615,8 @@ const Library = (() => {
     const main = el('span', 'card-main');
     const title = el('span', 'card-title', song.title);
     if (number) title.prepend(el('span', 'card-num', `${number}. `));
-    main.append(title, el('span', 'card-artist', song.artist));
+    const by = el('span', 'card-artist', song.artist);
+    main.append(title, by);
     if (snippet) main.append(el('span', 'card-snippet', `“${snippet}”`));
     const badges = el('span', 'badges');
     badges.append(el('span', 'badge', song.rhythm));
@@ -1655,7 +1667,7 @@ const Library = (() => {
   };
 
   // Sahnedeki önceki/sonraki, ekrandaki liste sırasını izler
-  const order = () => arrange(Store.list(category).filter((s) => tone === null || Karar.of(s) === tone)).map((s) => s.id);
+  const order = () => arrange(Store.list(category).filter(byArtist).filter((s) => tone === null || Karar.of(s) === tone)).map((s) => s.id);
 
   let tonesOpen = false;
   const showToneButton = () => {
@@ -1691,6 +1703,37 @@ const Library = (() => {
     if (text) link.href = `https://www.google.com/search?q=${encodeURIComponent(text + ' akor')}`;
   };
 
+  // Sanatçı süzgeci etiketi ve aramada sanatçı önerileri
+  const renderArtistBar = (query) => {
+    const bar = $('artistBar');
+    const rows = [];
+    if (artist) {
+      const n = Store.list('').filter(byArtist).length;
+      const row = el('div', 'artist-row on');
+      const label = el('span', '', `Sanatçı: ${artistName} · ${n} şarkı`);
+      const x = el('button', 'btn', 'Kaldır ✕');
+      x.type = 'button';
+      x.setAttribute('aria-label', 'Sanatçı süzgecini kaldır');
+      x.onclick = () => setArtist('');
+      row.append(label, x);
+      rows.push(row);
+    } else if (query) {
+      const found = new Map();
+      Store.list('').forEach((s) => {
+        const key = fold(s.artist).trim().replace(/\s+/g, ' ');
+        if (key && key.includes(query)) found.set(key, { name: s.artist.trim(), n: (found.get(key)?.n || 0) + 1 });
+      });
+      [...found.values()].slice(0, 3).forEach((a) => {
+        const btn = el('button', 'artist-row', `Sanatçı: ${a.name} · ${a.n} şarkı`);
+        btn.type = 'button';
+        btn.onclick = () => setArtist(a.name);
+        rows.push(btn);
+      });
+    }
+    bar.replaceChildren(...rows);
+    bar.hidden = !rows.length;
+  };
+
   const renderList = () => {
     renderWebSearch();
     const members = Store.list(category);
@@ -1701,11 +1744,12 @@ const Library = (() => {
       ? new Map(members.map((s, i) => [s.id, i + 1])) : new Map();
     const query = fold($('search').value).trim().replace(/\s+/g, ' ');
     const hits = [];
-    arrange(Store.list(category)).forEach((song) => {
+    arrange(Store.list(category).filter(byArtist)).forEach((song) => {
       const hit = match(song, query);
       if (hit) hits.push({ song, snippet: hit.snippet });
     });
     renderTones(hits.map((h) => h.song));
+    renderArtistBar(query);
     const cards = reordering
       ? members.map((s, i) => reorderItem(s, i, members.length))
       : hits.filter((h) => tone === null || Karar.of(h.song) === tone).map((h) => card(h.song, h.snippet, numbers.get(h.song.id)));
@@ -1802,7 +1846,7 @@ const Library = (() => {
     $('btnNew').onclick = () => Editor.open(null, category);
   };
 
-  return { init, render, order, goTo, reveal, get category() { return category; } };
+  return { init, render, order, goTo, reveal, setArtist, get category() { return category; } };
 })();
 
 /* ================= KeyAsk (ton değişince ne yapılsın) ================= */
@@ -2713,6 +2757,8 @@ const Stage = (() => {
       queue.length > 1 && `${index + 1}/${queue.length}`,
       song.artist,
     ].filter(Boolean).join(' · ');
+    $('stArtist').hidden = !song.artist.trim();
+    $('stArtist').textContent = song.artist.trim() ? `♪ ${song.artist.trim()} · şarkılarını sırala` : '';
     $('stNotes').textContent = song.notes;
     $('stNotes').hidden = !song.notes;
     const mine = MyNotes.get(song.id);
@@ -3364,6 +3410,12 @@ const Stage = (() => {
     $('btnPrev').onclick = () => step(-1);
     $('btnNext').onclick = () => step(1);
     $('btnPlay').onclick = () => Scroller.toggle();
+    $('stArtist').onclick = (e) => {
+      e.stopPropagation();
+      Library.setArtist(Store.get(currentId).artist);
+      render();
+      toast('İleri/Geri artık bu sanatçının şarkılarında');
+    };
     $('stScroll').addEventListener('scroll', shareLine, { passive: true });
     Scroller.listener = (play) => { if (typeof Sync !== 'undefined') Sync.onPlay(currentId, play); };
     $('speed').oninput = (e) => {
@@ -3641,7 +3693,7 @@ window.addEventListener('storage', (e) => {
 navigator.storage?.persist?.().catch(() => {});
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 32; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 33; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
