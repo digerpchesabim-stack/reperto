@@ -1161,20 +1161,20 @@ body.live .stage-mynote.empty { display: none; }
 .boot { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: var(--bg-main); animation: boot-in .35s ease both; transition: opacity .45s ease, transform .45s ease; }
 .boot[hidden] { display: none; }
 .boot.out { opacity: 0; transform: scale(1.03); pointer-events: none; }
-.boot-box { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px; margin-top: -4vh; }
-.boot-logo { display: flex; align-items: flex-end; gap: 4px; height: 26px; }
-.boot-logo span { width: 6px; border-radius: 3px; background: linear-gradient(180deg, var(--accent-2), var(--accent-primary)); transform-origin: bottom; animation: boot-eq 1.6s cubic-bezier(.4, 0, .2, 1) infinite; }
-.boot-logo span:nth-child(1) { height: 14px; }
-.boot-logo span:nth-child(2) { height: 26px; animation-delay: .18s; }
-.boot-logo span:nth-child(3) { height: 19px; animation-delay: .36s; }
+.boot-box { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 24px; margin-top: -4vh; }
+.boot-logo { display: flex; align-items: flex-end; gap: 6px; height: 40px; }
+.boot-logo span { width: 9px; border-radius: 5px; background: linear-gradient(180deg, var(--accent-2), var(--accent-primary)); transform-origin: bottom; animation: boot-eq 1.6s cubic-bezier(.4, 0, .2, 1) infinite; }
+.boot-logo span:nth-child(1) { height: 22px; }
+.boot-logo span:nth-child(2) { height: 40px; animation-delay: .18s; }
+.boot-logo span:nth-child(3) { height: 30px; animation-delay: .36s; }
 .boot.done .boot-logo span { animation: none; }
-.boot-name { font-size: 1.05rem; font-weight: 600; letter-spacing: -.01em; line-height: 1; color: var(--text-primary); animation: boot-rise .8s .15s ease both; }
+.boot-name { font-size: 1.75rem; font-weight: 600; letter-spacing: -.01em; line-height: 1; color: var(--text-primary); animation: boot-rise .8s .15s ease both; }
 .boot-name b { font-weight: 600; color: var(--accent-primary); background-image: linear-gradient(90deg, var(--accent-primary), var(--accent-2)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 .boot-name i { color: var(--accent-primary); font-style: normal; }
-.boot-line { position: relative; width: 56px; height: 1.5px; margin-top: 2px; border-radius: 2px; background: var(--border-color); overflow: hidden; animation: boot-rise .8s .3s ease both; }
+.boot-line { position: relative; width: 84px; height: 2px; margin-top: 2px; border-radius: 2px; background: var(--border-color); overflow: hidden; animation: boot-rise .8s .3s ease both; }
 .boot-line::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 2px; background: linear-gradient(90deg, var(--accent-primary), var(--accent-2)); animation: boot-run 1.4s ease-in-out infinite; }
 .boot.done .boot-line::after { width: 100%; animation: none; transition: width .3s ease; }
-.boot-box p { min-height: 1.3em; margin: 2px 0 0; max-width: 240px; text-align: center; font-size: .72rem; color: var(--text-muted); animation: boot-rise .8s .45s ease both; }
+.boot-box p { min-height: 1.3em; margin: 2px 0 0; max-width: 260px; text-align: center; font-size: .82rem; color: var(--text-muted); animation: boot-rise .8s .45s ease both; }
 .boot.done .boot-box p { color: var(--text-secondary); }
 .boot-skip { position: absolute; bottom: calc(28px + env(safe-area-inset-bottom)); border: 0; background: none; color: var(--text-muted); font: inherit; font-size: .85rem; padding: 10px 16px; cursor: pointer; }
 @keyframes boot-in { from { opacity: 0; } }
