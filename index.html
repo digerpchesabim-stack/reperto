@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="tr" data-theme="akustik-kafe">
+<html lang="tr" data-theme="kuru-gul">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#181310">
+  <meta name="theme-color" content="#221D20">
   <meta name="color-scheme" content="dark light">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Repertone</title>
@@ -15,7 +15,8 @@
     // Açılışta yanlış tema yanıp sönmesin
     try {
       var s = (JSON.parse(localStorage.getItem('reperto_v1')) || {}).settings || {};
-      document.documentElement.dataset.theme = s.theme || 'akustik-kafe';
+      var ok = ['kuru-gul','adacayi','sis-mavisi','tas-kahve','lavanta-gri','krem-kagit','gul-kagidi','adacayi-kagidi','kum-kagidi','bulut-gri'];
+      document.documentElement.dataset.theme = ok.indexOf(s.theme) >= 0 ? s.theme : (s.theme === 'gunduz-provasi' ? 'krem-kagit' : 'kuru-gul');
     } catch (e) {}
   </script>
 </head>
@@ -53,7 +54,7 @@
     <header class="lib-head">
       <div class="wrap">
         <div class="lib-title">
-          <h1>Repertone</h1>
+          <h1>Reper<span class="wm-tone">tone</span></h1>
           <span class="head-actions">
           <button type="button" class="btn icon tools-open" aria-label="Metronom ve tuner"><svg class="i" aria-hidden="true"><use href="#i-metro"/></svg></button>
           <button type="button" id="btnMenu" class="btn icon" aria-label="Menü"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
@@ -496,10 +497,12 @@
 
   <div id="boot" class="boot" role="status" aria-live="polite" hidden>
     <div class="boot-box">
-      <div class="boot-spin" aria-hidden="true"></div>
+      <div class="boot-logo" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="boot-name">Reper<b>tone</b><i>.</i></div>
+      <div class="boot-line" aria-hidden="true"></div>
       <p id="bootText"></p>
-      <button type="button" id="bootSkip" class="btn" hidden>Beklemeden aç</button>
     </div>
+    <button type="button" id="bootSkip" class="boot-skip" hidden>Beklemeden aç</button>
   </div>
   <script src="app.js" defer></script>
   <script src="tools.js" defer></script>

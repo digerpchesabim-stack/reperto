@@ -822,14 +822,16 @@ const Images = (() => {
 const UI = (() => {
   const SVG = 'http://www.w3.org/2000/svg';
   const THEMES = {
-    'akustik-kafe': 'Akustik Kafe',
-    'studyo-konsolu': 'Stüdyo Konsolu',
-    'gece-cazi': 'Gece Cazı',
-    'vinil-plak': 'Vinil & Plak',
-    'analog-teyp': 'Analog Teyp',
-    'minimalist-monokrom': 'Minimalist Monokrom',
-    'gunduz-provasi': 'Gündüz Provası',
-    gece: 'Gece',
+    'kuru-gul': 'Kuru Gül',
+    'adacayi': 'Adaçayı',
+    'sis-mavisi': 'Sis Mavisi',
+    'tas-kahve': 'Taş Kahve',
+    'lavanta-gri': 'Lavanta Gri',
+    'krem-kagit': 'Krem Kağıt',
+    'gul-kagidi': 'Gül Kağıdı',
+    'adacayi-kagidi': 'Adaçayı Kağıdı',
+    'kum-kagidi': 'Kum Kağıdı',
+    'bulut-gri': 'Bulut Gri',
   };
 
   const icon = (name) => {
@@ -1020,7 +1022,7 @@ const Store = (() => {
       settings: {
         fontSize: int(settings.fontSize, 12, 44, 20),
         chords: settings.chords === true, // akorlar istenince açılır
-        theme: UI.THEMES.includes(settings.theme) ? settings.theme : 'akustik-kafe',
+        theme: UI.THEMES.includes(settings.theme) ? settings.theme : (settings.theme === 'gunduz-provasi' ? 'krem-kagit' : 'kuru-gul'), // eski temalar kaldırıldı
         sort: ['default', 'stale', 'most', 'az'].includes(settings.sort) ? settings.sort : 'default',
         live: settings.live === true, // sahne modu
         view: [2, 9].includes(settings.view) ? settings.view : 0, // akor görünümü: Si♭ +2, Mi♭ +9
@@ -3774,19 +3776,24 @@ navigator.storage?.persist?.().catch(() => {});
 
 /* ---- Açılış: güncelleme ve grup eşitlemesi bitene kadar kısa bekleme ekranı ---- */
 const Boot = (() => {
-  const WAIT = 6000;
+  const WAIT = 6000; // eşitleme en fazla bu kadar beklenir
+  const MIN = 2600; // açılış ekranı en az bu kadar görünür
   let updating = Promise.resolve(false); // true = yeni sürüm kuruluyor
   const node = Util.$('boot');
   const text = Util.$('bootText');
   const skip = Util.$('bootSkip');
 
-  const hide = () => { node.hidden = true; };
+  const hide = () => {
+    node.classList.add('out');
+    setTimeout(() => { node.hidden = true; node.classList.remove('out'); }, 500);
+  };
   const run = () => {
     if (!navigator.onLine) return; // çevrimdışı: bekletme, kayıtlı şarkılarla aç
+    const started = Date.now();
     node.hidden = false;
+    node.classList.remove('done', 'out');
     text.textContent = 'Güncelleme ve eşitleme için bekleyin…';
-    node.classList.remove('done');
-    const timer = setTimeout(() => { skip.hidden = false; }, 2000);
+    const timer = setTimeout(() => { skip.hidden = false; }, 3600);
     skip.onclick = () => { clearTimeout(timer); hide(); };
     const synced = typeof Sync === 'undefined' ? Promise.resolve('none') : Sync.ready;
     const limit = new Promise((resolve) => setTimeout(() => resolve('slow'), WAIT));
@@ -3795,11 +3802,14 @@ const Boot = (() => {
       if (node.hidden) return; // kullanıcı beklemeden açtı
       if (newVersion) { text.textContent = 'Yeni sürüm yükleniyor…'; return; } // sayfa yenilenecek
       skip.hidden = true;
-      node.classList.add('done');
-      text.textContent = result === 'failed' ? 'Gruba bağlanılamadı, kayıtlı şarkılarla açılıyor'
-        : result === 'slow' ? 'Eşitleme arkada sürüyor, şarkılar hazır'
-        : 'Şarkılarınız güncel';
-      setTimeout(hide, result === 'ok' || result === 'none' ? 900 : 1600);
+      // Ekran çok hızlı geçmesin: en az MIN süre görünür
+      setTimeout(() => {
+        node.classList.add('done');
+        text.textContent = result === 'failed' ? 'Gruba bağlanılamadı, kayıtlı şarkılarla açılıyor'
+          : result === 'slow' ? 'Eşitleme arkada sürüyor, şarkılar hazır'
+          : 'Şarkılarınız güncel';
+        setTimeout(hide, result === 'failed' || result === 'slow' ? 1600 : 900);
+      }, Math.max(0, MIN - (Date.now() - started)));
     });
   };
   return { run, watchUpdate: (promise) => { updating = promise; } };
@@ -3807,7 +3817,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 37; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 38; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
