@@ -702,6 +702,7 @@ const Sync = (() => {
     const r = rt(t);
     stopWatching(t);
     r.watching = true;
+    r.first = new Promise((done) => { r.firstDone = done; }); // açılışta ilk gelen repertuvar işlenince çözülür
     const live = () => alive(t) && rt(t) === r;
     const ignore = () => {};
     const quietly = (promise) => promise.catch(ignore);
@@ -737,7 +738,7 @@ const Sync = (() => {
       r.delay = 3000;
       if (!live()) return;
       r.base = doc;
-      quietly(apply(t));
+      quietly(apply(t)).then(() => r.firstDone?.());
     }, lost));
     r.stops.push(server.watchList(path(t, '/changes'), (list) => {
       if (!live()) return;
@@ -808,18 +809,20 @@ const Sync = (() => {
     return server;
   };
 
+  // 'none' = eşitlenecek grup yok, 'ok' = gruplar güncel, 'failed' = en az bir grup bağlanamadı
   const start = () => {
-    if (!config() || !navigator.onLine || !me) return;
+    if (!config() || !navigator.onLine || !me) return Promise.resolve('none');
     watchInvites().catch(() => {});
-    optional(secure()).then(() => teams().forEach((t) => {
-      connect(t)
-        .then(() => {
-          if (isOwner(t)) return push(t);
-          if (t.edit) schedule(t);
-          return null;
-        })
-        .catch((error) => { rt(t).failure = explain(error); renderUI(); });
-    }));
+    return optional(secure()).then(() => Promise.all(teams().map((t) => connect(t)
+      .then(() => {
+        if (isOwner(t)) return push(t);
+        if (t.edit) schedule(t);
+        return rt(t).first || null; // üye: gruptan ilk repertuvar gelip işlenene kadar
+      })
+      .then(() => 'ok')
+      .catch((error) => { rt(t).failure = explain(error); renderUI(); return 'failed'; }))))
+      .then((results) => (!results.length ? 'none' : results.includes('failed') ? 'failed' : 'ok'))
+      .catch(() => 'failed');
   };
 
   /* ---- Grup kur / davet / üyeler / ayrıl ---- */
@@ -1434,6 +1437,8 @@ const Sync = (() => {
     if (restart) start();
   };
 
+  let ready = Promise.resolve('none'); // açılıştaki ilk eşitlemenin sonucu
+
   const init = () => {
     load();
     me = read(ME);
@@ -1466,14 +1471,14 @@ const Sync = (() => {
     });
     renderUI();
     Library.render();
-    start();
+    ready = start();
     readLink();
   };
 
   // Başka birinin kurduğu gruptan gelen şarkı mı? (ton kilidini yalnızca kurucu değiştirir)
   const isMemberCopy = (id) => teams().some((t) => !isOwner(t) && t.state?.songIds?.includes(id));
 
-  return { init, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
+  return { init, get ready() { return ready; }, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
 })();
 
 Sync.init();

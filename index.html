@@ -494,6 +494,13 @@
 
   <div id="toast" role="status" aria-live="polite"></div>
 
+  <div id="boot" class="boot" role="status" aria-live="polite" hidden>
+    <div class="boot-box">
+      <div class="boot-spin" aria-hidden="true"></div>
+      <p id="bootText"></p>
+      <button type="button" id="bootSkip" class="btn" hidden>Beklemeden aç</button>
+    </div>
+  </div>
   <script src="app.js" defer></script>
   <script src="tools.js" defer></script>
   <script src="web.js" defer></script>

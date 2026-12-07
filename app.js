@@ -3772,8 +3772,42 @@ window.addEventListener('storage', (e) => {
 // Tarayıcının veriyi kendiliğinden silmesini zorlaştır
 navigator.storage?.persist?.().catch(() => {});
 
+/* ---- Açılış: güncelleme ve grup eşitlemesi bitene kadar kısa bekleme ekranı ---- */
+const Boot = (() => {
+  const WAIT = 6000;
+  let updating = Promise.resolve(false); // true = yeni sürüm kuruluyor
+  const node = Util.$('boot');
+  const text = Util.$('bootText');
+  const skip = Util.$('bootSkip');
+
+  const hide = () => { node.hidden = true; };
+  const run = () => {
+    if (!navigator.onLine) return; // çevrimdışı: bekletme, kayıtlı şarkılarla aç
+    node.hidden = false;
+    text.textContent = 'Güncelleme ve eşitleme için bekleyin…';
+    node.classList.remove('done');
+    const timer = setTimeout(() => { skip.hidden = false; }, 2000);
+    skip.onclick = () => { clearTimeout(timer); hide(); };
+    const synced = typeof Sync === 'undefined' ? Promise.resolve('none') : Sync.ready;
+    const limit = new Promise((resolve) => setTimeout(() => resolve('slow'), WAIT));
+    Promise.all([Promise.race([synced, limit]), Promise.race([updating, limit.then(() => false)])]).then(([result, newVersion]) => {
+      clearTimeout(timer);
+      if (node.hidden) return; // kullanıcı beklemeden açtı
+      if (newVersion) { text.textContent = 'Yeni sürüm yükleniyor…'; return; } // sayfa yenilenecek
+      skip.hidden = true;
+      node.classList.add('done');
+      text.textContent = result === 'failed' ? 'Gruba bağlanılamadı, kayıtlı şarkılarla açılıyor'
+        : result === 'slow' ? 'Eşitleme arkada sürüyor, şarkılar hazır'
+        : 'Şarkılarınız güncel';
+      setTimeout(hide, result === 'ok' || result === 'none' ? 900 : 1600);
+    });
+  };
+  return { run, watchUpdate: (promise) => { updating = promise; } };
+})();
+window.addEventListener('DOMContentLoaded', () => Boot.run());
+
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 36; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 37; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
@@ -3805,7 +3839,8 @@ if ('serviceWorker' in navigator) {
   });
   sw.register('sw.js', { updateViaCache: 'none' }).then((registration) => {
     const check = () => registration.update().catch(() => {}); // çevrimdışıysa sessizce geç
-    check();
+    // Açılışta: yeni sürüm kurulmaya başladıysa bekleme ekranı sayfa yenilenene kadar açık kalır
+    Boot.watchUpdate(check().then(() => Boolean(registration.installing || registration.waiting)));
     window.addEventListener('online', check);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return;
