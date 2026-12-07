@@ -1473,6 +1473,7 @@ const Library = (() => {
     $('btnCardEdit').onclick = () => { dialog.close(); if (Store.get(menuId)) Editor.open(menuId); };
     $('btnCardDelete').onclick = () => {
       if (!Store.get(menuId)) { dialog.close(); return; }
+      if (SongLock.refuse(menuId)) return;
       if (!confirm(`"${Store.get(menuId).title}" silinsin mi?`)) return;
       dialog.close();
       if (!Store.remove(menuId)) return;
@@ -2087,6 +2088,7 @@ const Editor = (() => {
 
   const open = (id, presetCategory, prefill) => {
     if (Store.settings.live) { toast('Sahne modunda ekleme ve düzenleme kapalı'); return; }
+    if (id && SongLock.refuse(id)) return;
     session++;
     busy = false;
     editing = id ? Store.get(id) : null;
@@ -2098,8 +2100,6 @@ const Editor = (() => {
       field(n).value = song[n] ?? '';
     });
     field('scrollSpeed').value = Speed.toSlider(song.scrollSpeed);
-    ['key', 'startKey'].forEach((n) => { field(n).readOnly = Boolean(song.keyLock); });
-    $('btnFindKey').disabled = Boolean(song.keyLock);
     field('capo').value = song.capo || '';
     field('duration').value = Util.formatDuration(song.duration);
     $('formCats').replaceChildren(...Store.categories.map((c) => {
@@ -2609,6 +2609,18 @@ const WakeLock = (() => {
 })();
 
 /* ================= Stage (sahne ekranı) ================= */
+/* ---- Şarkı kilidi: kilitliyken şarkıda hiçbir kalıcı düzenleme yapılamaz; kilidi yalnızca şarkıyı kuran açar ---- */
+const SongLock = {
+  is: (id) => Boolean(Store.get(id)?.keyLock),
+  canToggle: (id) => !(typeof Sync !== 'undefined' && Sync.isMemberCopy?.(id)),
+  // Kilitliyse uyarı gösterip true döner
+  refuse(id) {
+    if (!this.is(id)) return false;
+    Util.toast(this.canToggle(id) ? 'Şarkı kilitli. Önce kilidi aç' : 'Şarkı kilitli. Kilidi grup kurucusu açabilir');
+    return true;
+  },
+};
+
 const Stage = (() => {
   const { $, clamp, toast } = Util;
   const offsets = new Map(); // şarkı id -> geçici transpoze
@@ -2624,8 +2636,8 @@ const Stage = (() => {
 
   /* ---- Ton kilidi: kalıcı ton değişikliği kapanır; geçici transpoze şarkı kapanınca kilitli tona döner ---- */
   const locked = (song = Store.get(currentId)) => Boolean(song?.keyLock);
-  const canLock = (id = currentId) => !(typeof Sync !== 'undefined' && Sync.isMemberCopy?.(id));
-  const refuseLocked = () => toast(canLock() ? 'Ton kilitli. Önce kilidi aç' : 'Ton kilitli. Kilidi grup kurucusu açabilir');
+  const canLock = (id = currentId) => SongLock.canToggle(id);
+  const refuseLocked = () => SongLock.refuse(currentId);
   const resetLocked = () => offsets.forEach((_, id) => { if (Store.get(id)?.keyLock) offsets.delete(id); });
 
   /* ---- Karar sesi ---- */
@@ -2942,6 +2954,7 @@ const Stage = (() => {
   };
 
   const startChordEdit = () => {
+    if (locked()) { refuseLocked(); return; }
     Scroller.stop();
     showPop();
     offsets.delete(currentId); // düzenleme orijinal tonda yapılır
@@ -2953,6 +2966,7 @@ const Stage = (() => {
   const finishChordEdit = () => { setEditing(false); render(); };
 
   const writeLyrics = (lyrics) => {
+    if (locked()) { refuseLocked(); return; }
     Store.upsert({ ...Store.get(currentId), lyrics });
     render();
   };
@@ -3258,12 +3272,12 @@ const Stage = (() => {
     };
     if (offset()) button('Geçici transpozeyi sıfırla', () => { offsets.delete(currentId); showPop(); render(); });
     if (Karar.originOf(song) && !Store.settings.live && !locked()) items.push(originalButton());
-    if (canLock(currentId) && !Store.settings.live) {
-      button(song.keyLock ? '🔓 Tonun kilidini aç' : '🔒 Tonu kilitle', () => toggleLock());
+    if (canLock(currentId)) {
+      button(song.keyLock ? '🔓 Şarkının kilidini aç' : '🔒 Şarkıyı kilitle', () => toggleLock());
       items.push(Util.el('p', 'hint', song.keyLock
-        ? 'Ton kilitli: kimse kalıcı değiştiremez. Geçici transpoze şarkı kapanınca sıfırlanır.'
-        : 'Kilitlenince bu şarkının tonu (grupta herkes için) kalıcı değiştirilemez.'));
-    } else if (song.keyLock) items.push(Util.el('p', 'hint', 'Ton kilitli. Geçici transpoze şarkı kapanınca sıfırlanır.'));
+        ? 'Şarkı kilitli: ton, akor, söz ve bilgiler değiştirilemez. Geçici transpoze şarkı kapanınca kilitli tona döner.'
+        : 'Kilitlenince şarkı (grupta herkes için) düzenlemeye kapanır; geçici transpoze serbest kalır.'));
+    } else if (song.keyLock) items.push(Util.el('p', 'hint', 'Şarkı kilitli: değiştirilemez. Geçici transpoze şarkı kapanınca kilitli tona döner.'));
     const name = Karar.LABELS.find(([value]) => value === pc)?.[1];
     items.push(Util.el('p', 'hint', name ? `Karar: ${name}` : 'Bu şarkıda ton yazılı değil.'));
     if (name) {
@@ -3301,7 +3315,7 @@ const Stage = (() => {
     if (!Store.upsert({ ...song, keyLock: on })) return;
     showPop();
     render();
-    toast(on ? 'Ton kilitlendi' : 'Kilit açıldı');
+    toast(on ? 'Şarkı kilitlendi' : 'Kilit açıldı');
   };
 
   const saveKey = () => {
@@ -3333,6 +3347,7 @@ const Stage = (() => {
   };
 
   const openSection = (index) => {
+    if (locked()) { refuseLocked(); return; }
     const section = Music.parseSection(Store.get(currentId).lyrics.split('\n')[index] || '');
     if (!section) return;
     Scroller.stop();
@@ -3349,6 +3364,7 @@ const Stage = (() => {
   };
 
   const saveSection = (note) => {
+    if (locked()) { refuseLocked(); return; }
     const song = Store.get(currentId);
     // Yalnızca bölüm satırı değişir; geçici transpoze korunur
     Store.upsert({ ...song, lyrics: Music.setSectionNote(song.lyrics, sectionLine, note) });
@@ -3458,6 +3474,7 @@ const Stage = (() => {
       $('speedVal').textContent = Scroller.speed;
     };
     $('btnSaveSpeed').onclick = () => {
+      if (SongLock.refuse(currentId)) return;
       Store.upsert({ ...Store.get(currentId), scrollSpeed: Scroller.speed });
       toast(`Hız ${Scroller.speed} bu şarkıya kaydedildi`);
     };
@@ -3728,7 +3745,7 @@ window.addEventListener('storage', (e) => {
 navigator.storage?.persist?.().catch(() => {});
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 34; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 35; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
