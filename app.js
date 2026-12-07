@@ -850,6 +850,8 @@ const UI = (() => {
     root.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg-main').trim();
     document.querySelectorAll('[data-theme-choice]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme)));
+    const summary = document.getElementById('themeSummary');
+    if (summary) summary.textContent = `Renk paleti: ${THEMES[theme] || ''}`;
   };
 
   const card = ([id, name]) => {
@@ -870,6 +872,7 @@ const UI = (() => {
       Store.settings.theme = id;
       Store.save();
       apply();
+      document.getElementById('themePick')?.removeAttribute('open');
     };
     return button;
   };
@@ -956,6 +959,7 @@ const Store = (() => {
     artist: str(s.artist, 120),
     key: str(s.key, 12),
     startKey: str(s.startKey, 12),
+    keyLock: s.keyLock === true, // kurucu tonu kilitledi: kalıcı ton değişikliği kapalı
     // Kalıcı transpozeden önceki ton ve akorlar (geri alabilmek için)
     origin: s.origin && Array.isArray(s.origin.chords)
       ? Karar.originOf({
@@ -2094,6 +2098,8 @@ const Editor = (() => {
       field(n).value = song[n] ?? '';
     });
     field('scrollSpeed').value = Speed.toSlider(song.scrollSpeed);
+    ['key', 'startKey'].forEach((n) => { field(n).readOnly = Boolean(song.keyLock); });
+    $('btnFindKey').disabled = Boolean(song.keyLock);
     field('capo').value = song.capo || '';
     field('duration').value = Util.formatDuration(song.duration);
     $('formCats').replaceChildren(...Store.categories.map((c) => {
@@ -2616,6 +2622,12 @@ const Stage = (() => {
   const isOpen = () => currentId !== null;
   const offset = () => offsets.get(currentId) || 0;
 
+  /* ---- Ton kilidi: kalıcı ton değişikliği kapanır; geçici transpoze şarkı kapanınca kilitli tona döner ---- */
+  const locked = (song = Store.get(currentId)) => Boolean(song?.keyLock);
+  const canLock = (id = currentId) => !(typeof Sync !== 'undefined' && Sync.isMemberCopy?.(id));
+  const refuseLocked = () => toast(canLock() ? 'Ton kilitli. Önce kilidi aç' : 'Ton kilitli. Kilidi grup kurucusu açabilir');
+  const resetLocked = () => offsets.forEach((_, id) => { if (Store.get(id)?.keyLock) offsets.delete(id); });
+
   /* ---- Karar sesi ---- */
   let following = false; // çalan ses karar sesi mi (karar değişince o da değişir)
 
@@ -2653,6 +2665,7 @@ const Stage = (() => {
 
   // Seçilen ses ekranda görünen karardır. Akorlu şarkıda akorların da çevrilip çevrilmeyeceği sorulur.
   const setKarar = async (pc) => {
+    if (locked()) { refuseLocked(); return; }
     const id = currentId;
     let song = Store.get(id);
     const base = kararBase(song);
@@ -2687,6 +2700,7 @@ const Stage = (() => {
   };
 
   const restoreOriginal = () => {
+    if (locked()) { refuseLocked(); return; }
     if (!Store.upsert(Karar.restoreSong(Store.get(currentId)))) return;
     offsets.delete(currentId);
     showPop();
@@ -2713,7 +2727,7 @@ const Stage = (() => {
     $('popKarar').replaceChildren(
       ...order.map((pc) => button(Karar.LABELS.find(([v]) => v === pc)[1], pc, '')),
       button('Tondan al', null, 'wide'),
-      ...(Karar.originOf(Store.get(currentId)) ? [originalButton()] : []),
+      ...(Karar.originOf(Store.get(currentId)) && !locked() ? [originalButton()] : []),
     );
   };
 
@@ -2747,7 +2761,7 @@ const Stage = (() => {
 
     $('stTitle').textContent = song.title;
     const key = Karar.shift(song.key, steps);
-    $('stKey').textContent = key || (steps > 0 ? `+${steps}` : steps || 'Ton');
+    $('stKey').textContent = (song.keyLock ? '🔒 ' : '') + (key || (steps > 0 ? `+${steps}` : steps || 'Ton'));
     $('stSub').textContent = [
       song.rhythm,
       song.bpm && `${song.bpm} BPM`,
@@ -2778,7 +2792,7 @@ const Stage = (() => {
     }
 
     renderKarar();
-    $('btnSaveKey').hidden = !steps;
+    $('btnSaveKey').hidden = !steps || locked(song);
     // Ton kutusu (− Am +) yalnızca akorlar açıkken
     document.querySelector('.transpose').hidden = !Store.settings.chords;
     $('stListen').hidden = !song.referenceUrl;
@@ -3029,6 +3043,7 @@ const Stage = (() => {
     Scroller.stop();
     showPop();
     setEditing(false);
+    resetLocked();
     withTools((t) => { t.close(); t.useSong(song); });
     currentId = id;
     if (typeof Sync !== 'undefined') Sync.onSong(id);
@@ -3062,6 +3077,7 @@ const Stage = (() => {
     setEditing(false);
     withTools((t) => { t.close(); t.useSong(null); });
     WakeLock.off();
+    resetLocked();
     currentId = null;
     $('stageView').hidden = true;
     $('libraryView').inert = false;
@@ -3241,7 +3257,13 @@ const Stage = (() => {
       items.push(b);
     };
     if (offset()) button('Geçici transpozeyi sıfırla', () => { offsets.delete(currentId); showPop(); render(); });
-    if (Karar.originOf(song) && !Store.settings.live) items.push(originalButton());
+    if (Karar.originOf(song) && !Store.settings.live && !locked()) items.push(originalButton());
+    if (canLock(currentId) && !Store.settings.live) {
+      button(song.keyLock ? '🔓 Tonun kilidini aç' : '🔒 Tonu kilitle', () => toggleLock());
+      items.push(Util.el('p', 'hint', song.keyLock
+        ? 'Ton kilitli: kimse kalıcı değiştiremez. Geçici transpoze şarkı kapanınca sıfırlanır.'
+        : 'Kilitlenince bu şarkının tonu (grupta herkes için) kalıcı değiştirilemez.'));
+    } else if (song.keyLock) items.push(Util.el('p', 'hint', 'Ton kilitli. Geçici transpoze şarkı kapanınca sıfırlanır.'));
     const name = Karar.LABELS.find(([value]) => value === pc)?.[1];
     items.push(Util.el('p', 'hint', name ? `Karar: ${name}` : 'Bu şarkıda ton yazılı değil.'));
     if (name) {
@@ -3270,7 +3292,20 @@ const Stage = (() => {
     render();
   };
 
+  const toggleLock = () => {
+    const song = Store.get(currentId);
+    if (!song || !canLock(song.id)) return;
+    const on = !song.keyLock;
+    // Kilitlenen ton, ekranda görünen geçici ton değil, kayıtlı tondur
+    offsets.delete(currentId);
+    if (!Store.upsert({ ...song, keyLock: on })) return;
+    showPop();
+    render();
+    toast(on ? 'Ton kilitlendi' : 'Kilit açıldı');
+  };
+
   const saveKey = () => {
+    if (locked()) { refuseLocked(); return; }
     const song = Store.get(currentId);
     const steps = offset();
     const next = Karar.transposeSong(song, steps);
@@ -3693,7 +3728,7 @@ window.addEventListener('storage', (e) => {
 navigator.storage?.persist?.().catch(() => {});
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 33; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 34; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

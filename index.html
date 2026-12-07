@@ -403,8 +403,10 @@
       <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
     </header>
     <div class="dlg-body">
-      <h4>Görünüm</h4>
-      <div id="themes" class="themes" role="group" aria-label="Tema"></div>
+      <details id="themePick" class="theme-pick">
+        <summary id="themeSummary">Renk paleti</summary>
+        <div id="themes" class="themes" role="group" aria-label="Tema"></div>
+      </details>
       <div class="edit-only dlg-group">
       <h4>Ben</h4>
       <p id="meCode" class="me-code"></p>

@@ -514,6 +514,7 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: var(--text-pri
 /* ---------- Modallar ---------- */
 dialog {
   width: min(640px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
   max-height: calc(100dvh - 16px);
   padding: 0;
   border: 1px solid var(--border-color);
@@ -523,11 +524,11 @@ dialog {
 }
 #toolsDialog[open], #menuDialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: var(--overlay); }
-#songForm { display: flex; flex-direction: column; max-height: calc(100dvh - 18px); }
+#songForm { display: flex; flex-direction: column; max-height: calc(100vh - 18px); max-height: calc(100dvh - 18px); }
 .dlg-head, .dlg-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
 .dlg-head { justify-content: space-between; border-bottom: 1px solid var(--border-color); }
 .dlg-foot { border-top: 1px solid var(--border-color); }
-.dlg-body { display: flex; flex-direction: column; gap: 12px; padding: 14px; overflow-y: auto; min-height: 0; }
+.dlg-body { display: flex; flex-direction: column; gap: 12px; padding: 14px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; min-height: 0; }
 .dlg-body > * { flex-shrink: 0; }
 .spacer { flex: 1; }
 label { display: flex; flex-direction: column; gap: 4px; color: var(--text-secondary); font-size: .9rem; }
@@ -607,18 +608,24 @@ h4 { margin: 6px 0 -4px; font-size: .75rem; letter-spacing: .08em; text-transfor
 .theme-dots i:nth-child(2) { background: var(--accent-primary); }
 .theme-dots i:nth-child(3) { background: var(--chord-color); }
 
+.theme-pick > summary { cursor: pointer; padding: 10px 12px; font-weight: 700; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--bg-main); }
+.theme-pick[open] > summary { margin-bottom: 8px; }
+.theme-pick .themes { margin-top: 0; }
+.code-chip { font: inherit; font-weight: 700; padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-main); color: var(--accent-primary); cursor: pointer; }
+
 /* ---------- Telefonda alttan açılan pencereler ---------- */
 @media (max-width: 600px) {
   dialog {
     width: 100%;
     max-width: 100%;
     margin: auto 0 0;
+    max-height: calc(100vh - 24px - env(safe-area-inset-top));
     max-height: calc(100dvh - 24px - env(safe-area-inset-top));
     border-width: 1px 0 0;
     border-radius: 20px 20px 0 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
-  #songForm { max-height: calc(100dvh - 26px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  #songForm { max-height: calc(100vh - 26px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: calc(100dvh - 26px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
   dialog[open] { animation: sheet-up .2s ease-out; }
   #toast { z-index: 30; }
 }

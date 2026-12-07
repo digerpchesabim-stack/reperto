@@ -257,7 +257,7 @@ const Sync = (() => {
   };
 
   // Şarkının içeriği değişti mi? (üyenin düzenlemesini anlamak için)
-  const CONTENT = ['title', 'artist', 'key', 'startKey', 'lyrics', 'notes', 'rhythm', 'pattern', 'bpm', 'capo', 'duration', 'referenceUrl', 'origin'];
+  const CONTENT = ['title', 'artist', 'key', 'startKey', 'keyLock', 'lyrics', 'notes', 'rhythm', 'pattern', 'bpm', 'capo', 'duration', 'referenceUrl', 'origin'];
   const signature = (song) => {
     const text = JSON.stringify(CONTENT.map((f) => song[f] ?? ''));
     let h = 2166136261;
@@ -1352,7 +1352,15 @@ const Sync = (() => {
   function renderUI() {
     const ready = Boolean(config());
     $('nameCard').hidden = Boolean(me);
-    $('meCode').textContent = me ? `${me.name} · ${pretty(me.code)}` : 'Adını kaydedince kodun oluşur';
+    if (me) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'code-chip';
+      chip.textContent = pretty(me.code);
+      chip.setAttribute('aria-label', 'Kodu kopyala');
+      chip.onclick = () => copyCode();
+      $('meCode').replaceChildren(`${me.name} · `, chip);
+    } else $('meCode').textContent = 'Adını kaydedince kodun oluşur';
     if (document.activeElement !== $('meName')) $('meName').value = me?.name || '';
     $('btnMeCopy').hidden = !me;
     $('btnMeQr').hidden = !me;
@@ -1383,7 +1391,7 @@ const Sync = (() => {
   };
 
   const copyCode = async () => {
-    const text = `Repertone kodum: ${pretty(me.code)} (${me.name})`;
+    const text = pretty(me.code);
     try {
       await navigator.clipboard.writeText(text);
       toast('Kodun kopyalandı');
@@ -1462,7 +1470,10 @@ const Sync = (() => {
     readLink();
   };
 
-  return { init, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
+  // Başka birinin kurduğu gruptan gelen şarkı mı? (ton kilidini yalnızca kurucu değiştirir)
+  const isMemberCopy = (id) => teams().some((t) => !isOwner(t) && t.state?.songIds?.includes(id));
+
+  return { init, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
 })();
 
 Sync.init();
