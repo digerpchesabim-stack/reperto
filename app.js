@@ -821,6 +821,7 @@ const Images = (() => {
 /* Repertone — görünüm: simgeler, tema ve vurgu rengi */
 const UI = (() => {
   const SVG = 'http://www.w3.org/2000/svg';
+  const GLASS = ['seffaf-cam', 'bugulu-cam', 'buzlu-gece', 'buz-mavisi', 'soft-turuncu'];
   const THEMES = {
     'kuru-gul': 'Kuru Gül',
     'adacayi': 'Adaçayı',
@@ -832,6 +833,13 @@ const UI = (() => {
     'adacayi-kagidi': 'Adaçayı Kağıdı',
     'kum-kagidi': 'Kum Kağıdı',
     'bulut-gri': 'Bulut Gri',
+    'saf-beyaz': 'Saf Beyaz',
+    'murekkep': 'Mürekkep',
+    'seffaf-cam': 'Şeffaf Cam',
+    'bugulu-cam': 'Buğulu Cam',
+    'buzlu-gece': 'Buzlu Gece',
+    'buz-mavisi': 'Buz Mavisi',
+    'soft-turuncu': 'Soft Turuncu',
   };
 
   const icon = (name) => {
@@ -850,6 +858,7 @@ const UI = (() => {
     const { theme } = Store.settings;
     const root = document.documentElement;
     root.dataset.theme = theme;
+    if (GLASS.includes(theme)) root.dataset.glass = '1'; else delete root.dataset.glass;
     document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg-main').trim();
     document.querySelectorAll('[data-theme-choice]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme)));
     const summary = document.getElementById('themeSummary');
@@ -3817,7 +3826,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 39; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 40; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

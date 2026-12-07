@@ -15,8 +15,9 @@
     // Açılışta yanlış tema yanıp sönmesin
     try {
       var s = (JSON.parse(localStorage.getItem('reperto_v1')) || {}).settings || {};
-      var ok = ['kuru-gul','adacayi','sis-mavisi','tas-kahve','lavanta-gri','krem-kagit','gul-kagidi','adacayi-kagidi','kum-kagidi','bulut-gri'];
+      var ok = ['saf-beyaz','murekkep','seffaf-cam','bugulu-cam','buzlu-gece','buz-mavisi','soft-turuncu','kuru-gul','adacayi','sis-mavisi','tas-kahve','lavanta-gri','krem-kagit','gul-kagidi','adacayi-kagidi','kum-kagidi','bulut-gri'];
       document.documentElement.dataset.theme = ok.indexOf(s.theme) >= 0 ? s.theme : (s.theme === 'gunduz-provasi' ? 'krem-kagit' : 'kuru-gul');
+      if (['seffaf-cam','bugulu-cam','buzlu-gece','buz-mavisi','soft-turuncu'].indexOf(document.documentElement.dataset.theme) >= 0) document.documentElement.dataset.glass = '1';
     } catch (e) {}
   </script>
 </head>
