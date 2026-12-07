@@ -1353,45 +1353,71 @@ const Library = (() => {
   };
   let reordering = false;
 
-  const chip = (label, name) => {
-    const wrap = el('div', 'chip' + (category === name ? ' active' : ''));
-    const btn = el('button', '', label);
-    btn.type = 'button';
-    btn.setAttribute('aria-pressed', String(category === name));
-    btn.onclick = () => { category = name; artist = ''; reordering = false; render(); };
-    wrap.append(btn);
-    if (name && category === name) {
-      const del = el('button', 'chip-del');
-      del.append(UI.icon('close'));
-      del.type = 'button';
-      del.setAttribute('aria-label', `${name} listesini sil`);
-      del.onclick = () => {
-        if (!confirm(`"${name}" listesi silinsin mi? Şarkılar silinmez.`)) return;
-        Store.removeCategory(name);
-        category = '';
-        render();
-      };
-      wrap.append(del);
-    }
-    return wrap;
-  };
+  /* ---- Liste seçimi: tek büyük düğme, dokununca liste penceresi ---- */
+  const countOf = (name) => Store.list(name).length;
 
   const renderChips = () => {
     if (category && !Store.categories.includes(category)) category = '';
-    const add = el('div', 'chip add');
-    const btn = el('button', '', '+ Liste');
-    btn.type = 'button';
-    btn.onclick = () => {
-      const count = Store.categories.length;
-      const name = Store.addCategory(prompt('Yeni liste / setlist adı:') || '');
-      if (!name) return;
-      category = name;
-      reordering = false;
-      render();
-      if (Store.categories.length > count) BulkPicker.open(name);
+    const button = $('listPick');
+    button.replaceChildren(
+      el('span', 'lp-name', category || 'Tümü'),
+      el('span', 'lp-count', `${countOf(category)} şarkı`),
+      el('span', 'lp-caret', '▾'),
+    );
+    button.classList.toggle('on', Boolean(category));
+  };
+
+  const choose = (name) => {
+    category = name;
+    artist = '';
+    reordering = false;
+    $('listDialog').close();
+    render();
+  };
+
+  const newList = () => {
+    const count = Store.categories.length;
+    const name = Store.addCategory(prompt('Yeni liste / setlist adı:') || '');
+    if (!name) return;
+    $('listDialog').close();
+    category = name;
+    reordering = false;
+    render();
+    if (Store.categories.length > count) BulkPicker.open(name);
+  };
+
+  const renderListDialog = () => {
+    const row = (label, name) => {
+      const item = el('div', 'list-row' + (category === name ? ' active' : ''));
+      const pick = el('button', 'list-row-pick');
+      pick.type = 'button';
+      pick.append(el('span', 'lr-name', label), el('span', 'lr-count', `${countOf(name)} şarkı`));
+      pick.setAttribute('aria-pressed', String(category === name));
+      pick.onclick = () => choose(name);
+      item.append(pick);
+      if (name) {
+        const del = el('button', 'list-row-del');
+        del.type = 'button';
+        del.append(UI.icon('close'));
+        del.setAttribute('aria-label', `${name} listesini sil`);
+        del.onclick = () => {
+          if (!confirm(`"${name}" listesi silinsin mi? Şarkılar silinmez.`)) return;
+          Store.removeCategory(name);
+          if (category === name) category = '';
+          render();
+          renderListDialog();
+        };
+        item.append(del);
+      }
+      return item;
     };
-    add.append(btn);
-    $('chips').replaceChildren(chip('Tümü', ''), ...Store.categories.map((c) => chip(c, c)), add);
+    $('listRows').replaceChildren(row('Tümü', ''), ...Store.categories.map((c) => row(c, c)));
+  };
+
+  const openListDialog = () => {
+    renderListDialog();
+    $('listDialog').showModal();
+    $('listRows').querySelector('.list-row.active')?.scrollIntoView({ block: 'center' });
   };
 
   // Eşleşme: başlık, sanatçı veya akorsuz sözler. Sözde bulunduysa o satır da döner.
@@ -1778,7 +1804,6 @@ const Library = (() => {
     clearSearch();
   };
   const reveal = (id) => {
-    $('chips').querySelector('.chip.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const item = [...$('songList').children].find((li) => li.dataset.id === id);
     if (!item) return;
     item.scrollIntoView({ block: 'center' });
@@ -1842,6 +1867,9 @@ const Library = (() => {
     };
     $('search').addEventListener('input', () => { reordering = false; renderList(); });
     $('btnReorder').onclick = toggleReorder;
+    $('listPick').onclick = openListDialog;
+    $('btnListNew').onclick = newList;
+    $('listDialog').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => $('listDialog').close(); });
     $('btnPick').onclick = () => BulkPicker.open(category);
     $('btnShareList').onclick = () => Sync.shareList(category);
     $('sort').value = Store.settings.sort;
@@ -3745,7 +3773,7 @@ window.addEventListener('storage', (e) => {
 navigator.storage?.persist?.().catch(() => {});
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 35; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 36; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

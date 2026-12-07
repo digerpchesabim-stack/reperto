@@ -74,7 +74,7 @@
           </select></label>
         </div>
         <div id="tones" class="tones" role="group" aria-label="Ton filtresi" hidden></div>
-        <nav id="chips" class="chips" aria-label="Setlistler"></nav>
+        <button type="button" id="listPick" class="list-pick" aria-haspopup="dialog" aria-label="Liste seç"></button>
         <div id="setlistBar" class="setlist-bar" hidden>
           <span id="setInfo"></span>
           <span class="edit-only set-actions">
@@ -281,6 +281,17 @@
       <button type="button" class="btn" data-close>Vazgeç</button>
       <button type="button" id="btnBulkSave" class="btn accent">Kaydet</button>
     </footer>
+  </dialog>
+
+  <dialog id="listDialog">
+    <header class="dlg-head">
+      <h3>Liste seç</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="dlg-body">
+      <div id="listRows" class="list-rows"></div>
+      <button type="button" id="btnListNew" class="btn wide" data-icon="plus">Yeni Liste</button>
+    </div>
   </dialog>
 
   <dialog id="cardDialog">
