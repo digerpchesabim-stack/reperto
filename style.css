@@ -1180,7 +1180,20 @@ body.live .stage-mynote.empty { display: none; }
 .pull-songs { max-height: 26vh; overflow: auto; display: grid; gap: 4px; border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 8px; }
 .pull-songs label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 
-.more-btn { flex: none; width: 40px; padding: 0; display: flex; align-items: center; justify-content: center; align-self: stretch; border-radius: 16px; }
+/* ---- Şarkı satırını kaydırma: sağa düzenle (yeşil), sola sil (sarı) ---- */
+.song-item { position: relative; display: block; border-radius: 16px; }
+.song-item.reorder { display: flex; }
+.song-slide { display: flex; align-items: stretch; gap: 6px; min-width: 0; transition: transform .18s ease; }
+.song-slide .card { flex: 1; min-width: 0; touch-action: pan-y; }
+.sw-panel { display: none; position: absolute; inset: 0; align-items: center; gap: 8px; font-weight: 800; border-radius: 16px; }
+.sw-panel .i { width: 22px; height: 22px; }
+.sw-edit { background: #bfe3c4; color: #1d5a2c; justify-content: flex-start; padding-left: 22px; }
+.sw-del { background: #f6e3a0; color: #6b5200; justify-content: flex-end; padding-right: 22px; }
+.song-item[data-swipe="edit"] .sw-edit, .song-item[data-swipe="del"] .sw-del { display: flex; }
+.song-item[data-swipe] .song-slide { background: var(--bg-main); border-radius: 16px; }
+.song-item.ready .sw-edit { background: #97c459; }
+.song-item.ready .sw-del { background: #f0c24a; }
+.song-item.ready .sw-panel .i { transform: scale(1.2); }
 
 /* ---- Ayarlar: başlık düğmeleri ---- */
 .set-list { display: grid; gap: 10px; }

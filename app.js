@@ -1775,28 +1775,7 @@ const Library = (() => {
     render();
     toast('Silindi');
   };
-  let actionId = null;
-  const openActions = (id) => {
-    const song = Store.get(id);
-    if (!song || Store.settings.live) return;
-    actionId = id;
-    $('actTitle').textContent = song.title;
-    $('actRemoveList').hidden = !category;
-    $('actRemoveList').lastChild.textContent = category ? ` "${category}" listesinden çıkar` : '';
-    $('actionDialog').showModal();
-  };
   const initActions = () => {
-    const dialog = $('actionDialog');
-    dialog.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => dialog.close(); });
-    const song = () => Store.get(actionId);
-    $('actEdit').onclick = () => { dialog.close(); if (song()) Editor.open(actionId); };
-    $('actTake').onclick = () => {
-      const s = song();
-      if (!s) { dialog.close(); return; }
-      dialog.close();
-      Take.open({ ids: [s.id], list: category || s.categories.find((c) => Store.lists.includes(c)) || '', label: `"${s.title}"` });
-    };
-    $('actRemoveList').onclick = () => { const s = song(); dialog.close(); if (s) removeFromList(s); };
     $('btnDedupe').onclick = () => {
       const ids = Store.findDuplicates();
       if (!ids.length) { toast('Yinelenen şarkı yok'); return; }
@@ -1806,7 +1785,45 @@ const Library = (() => {
       render();
       toast(`${ids.length} şarkı temizlendi`);
     };
-    $('actDelete').onclick = () => { const s = song(); dialog.close(); if (s) removeSong(s); };
+  };
+
+  /* Sağa kaydır: düzenle (yeşil). Sola kaydır: sil (sarı). Satır bütün olarak kayar, panel altında açılır */
+  const swipe = (li, slide, btn, song) => {
+    const LIMIT = 90;
+    let sx = 0;
+    let sy = 0;
+    let dx = 0;
+    let on = false;
+    const reset = () => {
+      on = false;
+      slide.style.transition = '';
+      slide.style.transform = '';
+      delete li.dataset.swipe;
+      li.classList.remove('ready');
+    };
+    btn.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; dx = 0; on = false; });
+    btn.addEventListener('pointermove', (e) => {
+      if (!e.buttons || Store.settings.live || reordering) return;
+      dx = e.clientX - sx;
+      if (!on && Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(e.clientY - sy) * 1.6) {
+        on = true;
+        held = true;
+        try { btn.setPointerCapture(e.pointerId); } catch { /* yok */ }
+      }
+      if (!on) return;
+      slide.style.transition = 'none';
+      slide.style.transform = `translateX(${Math.max(-140, Math.min(140, dx))}px)`;
+      li.dataset.swipe = dx > 0 ? 'edit' : 'del';
+      li.classList.toggle('ready', Math.abs(dx) > LIMIT);
+    });
+    const end = () => {
+      if (!on) return;
+      const gone = dx;
+      reset();
+      if (gone > LIMIT) { if (Store.get(song.id)) Editor.open(song.id); } else if (gone < -LIMIT) { if (category) removeFromList(song); else removeSong(song); }
+    };
+    btn.addEventListener('pointerup', end);
+    btn.addEventListener('pointercancel', () => { if (on) reset(); });
   };
 
   const card = (song, snippet, number) => {
@@ -1847,7 +1864,17 @@ const Library = (() => {
     };
     longPress(btn, song.id);
     if (!Store.settings.live) btn.setAttribute('aria-description', 'Seçenekler için basılı tut');
-    li.append(btn);
+    const slide = el('div', 'song-slide');
+    li.append(slide);
+    slide.append(btn);
+    if (!Store.settings.live) {
+      const pe = el('div', 'sw-panel sw-edit');
+      pe.append(UI.icon('edit'), el('span', '', 'Düzenle'));
+      const pd = el('div', 'sw-panel sw-del');
+      pd.append(UI.icon('trash'), el('span', '', 'Sil'));
+      li.prepend(pe, pd);
+      swipe(li, slide, btn, song);
+    }
     if (song.referenceUrl) {
       const link = el('a', 'btn listen');
       link.href = song.referenceUrl;
@@ -1855,15 +1882,7 @@ const Library = (() => {
       link.rel = 'noopener noreferrer';
       link.setAttribute('aria-label', `${song.title}: dinle`);
       link.append(UI.icon('headphones'), 'Dinle');
-      li.append(link);
-    }
-    if (!Store.settings.live) {
-      const more = el('button', 'btn more-btn');
-      more.type = 'button';
-      more.setAttribute('aria-label', `${song.title}: işlemler`);
-      more.append(UI.icon('more'));
-      more.onclick = () => openActions(song.id);
-      li.append(more);
+      slide.append(link);
     }
     return li;
   };
@@ -4154,7 +4173,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 48; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 49; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
