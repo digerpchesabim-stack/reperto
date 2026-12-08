@@ -737,7 +737,9 @@ const Sync = (() => {
           try {
             const data = await open(doc, await importGroupKey(t.key));
             const from = t.members.find((m) => doc.id.startsWith(`${m.uid}_`));
-            if (from && Array.isArray(data.songs)) found.push({ id: doc.id, from: from.name, name: String(data.name).slice(0, 40), songs: data.songs.slice(0, 300) });
+            if (from && data.pull && Array.isArray(data.songIds)) {
+              found.push({ id: doc.id, from: from.name, pull: true, name: String(data.name || '').slice(0, 40), songIds: data.songIds.slice(0, 600).map(String), songs: [] });
+            } else if (from && Array.isArray(data.songs)) found.push({ id: doc.id, from: from.name, name: String(data.name).slice(0, 40), songs: data.songs.slice(0, 300) });
           } catch { /* eski anahtarla yazılmış öneri */ }
         }
         if (!live()) return;
@@ -765,6 +767,7 @@ const Sync = (() => {
       r.changes = list;
       if (list.length || had) quietly(apply(t));
     }, ignore));
+    r.stops.push(server.watchList(path(t, '/grants'), (list) => { if (live() && list.length) quietly(takeGrants(t, list, server.uid)); }, ignore));
     r.stops.push(server.watch(path(t, '/policy/main'), (policy) => { if (live()) setPolicy(t, policy); }, ignore));
     r.stops.push(server.watch(path(t, '/live/main'), (doc) => {
       if (!live()) return;
@@ -1075,7 +1078,108 @@ const Sync = (() => {
     });
   };
 
+  const decidePull = (t, proposal, approve) => {
+    if (!confirm(approve ? `${proposal.from}, "${t.name}" grubundan ${proposal.songIds.length} şarkı alsın mı?` : `${proposal.from} adlı üyenin şarkı alma isteği reddedilsin mi?`)) return;
+    action(async () => {
+      const server = await register();
+      if (approve) {
+        const shared = new Set(payload(t).songs.map((s) => s.id));
+        const ids = proposal.songIds.filter((id) => shared.has(id)); // yalnızca grubun paylaştıkları
+        const sealed = await seal({ reqId: proposal.id, songIds: ids }, await importGroupKey(t.key));
+        await server.set(path(t, `/grants/${proposal.id}`), { ...sealed, epoch: t.epoch });
+      }
+      await server.remove(path(t, `/proposals/${proposal.id}`));
+      rt(t).proposals = rt(t).proposals.filter((p) => p.id !== proposal.id);
+      renderUI();
+    });
+  };
+
+  // Üye: onaylanan isteğin şarkılarını seçtiği alana kopyalar
+  const takeGrants = async (t, list, uid) => {
+    for (const doc of list) {
+      if (!doc.id.startsWith(`${uid}_`)) continue;
+      let data = null;
+      try { data = await open(doc, await importGroupKey(t.key)); } catch { /* eski anahtar */ }
+      const want = data && t.pulls?.[data.reqId];
+      if (want) {
+        const songs = (data.songIds || []).map((id) => Store.get(id)).filter(Boolean).map(bare);
+        const n = Store.copyInto(songs, want.list, want.ws);
+        delete t.pulls[data.reqId];
+        persist();
+        Library.render();
+        toast(`${n} şarkı alındı: ${want.list}`);
+      }
+      const server = await register();
+      await optional(server.remove(path(t, `/grants/${doc.id}`)));
+    }
+  };
+
+  const requestPull = (t, songIds, target, label) => {
+    action(async () => {
+      const server = await register();
+      const id = `${server.uid}_pull${Date.now().toString(36)}`;
+      const sealed = await seal({ pull: true, name: label, songIds }, await importGroupKey(t.key));
+      await server.set(path(t, `/proposals/${id}`), { ...sealed, epoch: t.epoch });
+      t.pulls = { ...(t.pulls || {}), [id]: target };
+      persist();
+      toast('İstek gönderildi; grup kurucusunun onayı bekleniyor');
+    });
+  };
+
+  // Başka gruptan şarkı alma penceresi
+  const openPull = () => {
+    const sources = teams().filter((t) => !t.waiting);
+    if (!sources.length) { toast('Önce bir gruba katıl'); return; }
+    const sel = (id) => $(id);
+    const wsList = [{ id: '', name: 'Kişisel alan' }, ...teams().map((t) => ({ id: t.id, name: t.name }))];
+    const option = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o; };
+    sel('pullSrc').replaceChildren(...sources.map((t) => option(t.id, t.name)));
+    sel('pullDst').replaceChildren(...wsList.map((w) => option(w.id, w.name)));
+    const src = () => teams().find((t) => t.id === sel('pullSrc').value);
+    const listsOf2 = (t) => Store.categories.filter((c) => Store.wsOfList(c) === t.id);
+    const songsIn = (t, scope) => Store.snapshot.songs.filter((s) => s.categories.some((c) => (scope ? c === scope : listsOf2(t).includes(c))));
+    const fill = () => {
+      const t = src();
+      sel('pullScope').replaceChildren(option('', 'Tüm repertuvar'), ...listsOf2(t).map((c) => option(c, `Liste: ${c}`)));
+      songs();
+    };
+    const songs = () => {
+      const t = src();
+      const scope = sel('pullScope').value;
+      sel('pullList').value = scope || t.name;
+      sel('pullSongs').replaceChildren(...songsIn(t, scope).map((s) => {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox'; box.checked = true; box.value = s.id;
+        label.append(box, `${s.title}${s.artist ? ' · ' + s.artist : ''}`);
+        return label;
+      }));
+      $('pullNote').textContent = isOwner(t) ? 'Kurucu olduğun için hemen kopyalanır.' : 'İstek grup kurucusuna gider; onaylarsa şarkılar alınır.';
+    };
+    sel('pullSrc').onchange = fill;
+    sel('pullScope').onchange = songs;
+    $('pullCancel').onclick = () => $('pullDialog').close();
+    $('pullGo').onclick = () => {
+      const t = src();
+      const ids = [...$('pullSongs').querySelectorAll('input:checked')].map((b) => b.value);
+      const list = $('pullList').value.trim();
+      const ws = sel('pullDst').value;
+      if (!ids.length) { toast('Şarkı seçilmedi'); return; }
+      if (!list) { toast('Liste adı yaz'); return; }
+      if (ws === t.id) { toast('Kaynak ve hedef aynı'); return; }
+      if (isOwner(t)) {
+        const n = Store.copyInto(ids.map((id) => Store.get(id)).filter(Boolean).map(bare), list, ws);
+        Library.render();
+        toast(`${n} şarkı alındı: ${list}`);
+      } else requestPull(t, ids, { ws, list }, `${ids.length} şarkı`);
+      $('pullDialog').close();
+    };
+    fill();
+    $('pullDialog').showModal();
+  };
+
   const decide = (t, proposal, approve) => {
+    if (proposal.pull) { decidePull(t, proposal, approve); return; }
     if (approve && Store.settings.live) { toast('Önce Prova moduna dön'); return; }
     if (!confirm(approve ? `${proposal.from}: "${proposal.name}" listesi gruba eklensin mi?` : `"${proposal.name}" önerisi reddedilsin mi?`)) return;
     action(async () => {
@@ -1749,7 +1853,7 @@ const Sync = (() => {
     $('invites').replaceChildren(
       ...invites.map((invite) => notice(`${String(invite.ownerName).slice(0, 40)} seni gruba ekledi`,
         button('btn accent', 'Kabul et', () => accept(invite)), button('btn', 'Reddet', () => decline(invite)))),
-      ...owned().flatMap((t) => rt(t).proposals.map((p) => notice(`${p.from}, "${t.name}" grubuna liste önerdi: ${p.name} (${p.songs.length} şarkı)`,
+      ...owned().flatMap((t) => rt(t).proposals.map((p) => notice(p.pull ? `${p.from}, "${t.name}" grubundan ${p.songIds.length} şarkı almak istiyor` : `${p.from}, "${t.name}" grubuna liste önerdi: ${p.name} (${p.songs.length} şarkı)`,
         button('btn accent', 'Onayla', () => decide(t, p, true)), button('btn', 'Reddet', () => decide(t, p, false))))),
     );
 
@@ -1876,7 +1980,7 @@ const Sync = (() => {
   // Başka birinin kurduğu gruptan gelen şarkı mı? (ton kilidini yalnızca kurucu değiştirir)
   const isMemberCopy = (id) => teams().some((t) => !isOwner(t) && t.state?.songIds?.includes(id));
 
-  return { init, groups: () => teams().map((t) => ({ id: t.id, name: t.name, owner: isOwner(t) })), get ready() { return ready; }, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
+  return { init, openPull, groups: () => teams().map((t) => ({ id: t.id, name: t.name, owner: isOwner(t) })), get ready() { return ready; }, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
 })();
 
 Sync.init();

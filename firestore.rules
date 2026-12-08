@@ -185,6 +185,14 @@ service cloud.firestore {
         allow delete: if signed() && (owner() || id.split('_')[0] == request.auth.uid);
       }
 
+      // Şarkı alma onayı: yalnızca kurucu yazar, üye kendi jetonunu siler
+      match /grants/{id} {
+        allow read: if signed() && (member() || owner());
+        allow create, update: if signed() && owner() && sealed(request.resource.data)
+          && request.resource.data.ciphertext.size() < 20000;
+        allow delete: if signed() && (owner() || id.split('_')[0] == request.auth.uid);
+      }
+
       // Canlı takip
       match /live/main {
         allow get: if signed() && (member() || owner());

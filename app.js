@@ -1217,15 +1217,18 @@ const Store = (() => {
     return true;
   };
 
-  const addCategory = (name) => {
+  const addCategory = (name, ws = current) => {
     const clean = str(name, 40);
     if (!clean) return '';
-    const existing = data.categories.find((c) => fold(c) === fold(clean));
+    const existing = data.categories.find((c) => fold(c) === fold(clean) && wsOfList(c) === ws);
     if (existing) return existing;
-    data.categories.push(clean);
-    data.wsOf[clean] = current || 'p';
+    // Liste adları cihaz genelinde tektir: başka alanda aynı ad varsa numara eklenir
+    let unique2 = clean;
+    for (let n = 2; data.categories.some((c) => fold(c) === fold(unique2)); n++) unique2 = `${clean.slice(0, 34)} (${n})`;
+    data.categories.push(unique2);
+    data.wsOf[unique2] = ws || 'p';
     save();
-    return clean;
+    return unique2;
   };
 
   const removeCategory = (name) => {
@@ -1358,13 +1361,31 @@ const Store = (() => {
     return save();
   };
 
+  // Alınan şarkılar bağımsız kopyadır (yeni kimlik); sonradan yapılan düzenleme iki yana yansımaz
+  const copyInto = (songs, listName, ws) => {
+    const name = addCategory(listName, ws);
+    if (!name) return 0;
+    const key = (s) => `${fold(s.title)}|${fold(s.artist)}`;
+    const have = new Set(data.songs.filter((s) => s.categories.includes(name)).map(key));
+    let added = 0;
+    songs.forEach((song) => {
+      if (have.has(key(song))) return;
+      data.songs.push(normalize({ ...song, id: uid(), categories: [name], playHistory: [], updatedAt: Date.now() }));
+      have.add(key(song));
+      added++;
+    });
+    syncOrders();
+    save();
+    return added;
+  };
+
   const replace = (incoming) => {
     data = { ...incoming, settings: data.settings };
     save();
   };
 
   return {
-    onChange: null, syncTeamLibrary, restore, adopt,
+    onChange: null, syncTeamLibrary, restore, adopt, copyInto,
     KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get lists() { return data.categories.filter((c) => inWs(c)); },
@@ -3885,6 +3906,7 @@ const Workspace = (() => {
 
   const init = () => {
     $('wsBtn').onclick = open;
+    $('wsPull').onclick = () => { $('wsDialog').close(); Sync.openPull(); };
     $('wsClose').onclick = () => { try { sessionStorage.setItem(SEEN, '1'); } catch { /* yok */ } $('wsDialog').close(); };
     $('wsEmoji').oninput = () => { draft.emoji = $('wsEmoji').value.trim(); showDraft(); };
     $('wsFile').onchange = async () => {
@@ -3978,7 +4000,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 43; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 44; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

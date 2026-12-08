@@ -490,8 +490,21 @@
       <h2>Hoş geldin</h2>
       <p class="hint" id="wsHint">Çalışmak istediğin alanı seç</p>
       <div id="wsGrid" class="ws-grid"></div>
+      <button type="button" class="btn" id="wsPull">Başka gruptan şarkı al</button>
       <button type="button" class="btn" id="wsClose">Kapat</button>
     </div>
+  </dialog>
+  <dialog id="pullDialog">
+    <form method="dialog" class="ws-edit pull">
+      <h2>Gruptan şarkı al</h2>
+      <label>Nereden <select id="pullSrc"></select></label>
+      <label>Ne <select id="pullScope"></select></label>
+      <div id="pullSongs" class="pull-songs"></div>
+      <label>Nereye <select id="pullDst"></select></label>
+      <label>Liste adı <input id="pullList" type="text" maxlength="40" autocomplete="off"></label>
+      <p class="hint" id="pullNote"></p>
+      <div class="row"><button type="button" class="btn" id="pullCancel">Vazgeç</button><button type="button" class="btn primary" id="pullGo">Al</button></div>
+    </form>
   </dialog>
   <dialog id="wsEdit">
     <form method="dialog" class="ws-edit">
