@@ -57,6 +57,7 @@
         <div class="lib-title">
           <h1>Reper<span class="wm-tone">tone</span></h1>
           <span class="head-actions">
+          <button type="button" id="wsBtn" class="ws-btn" aria-label="Grup seç"><span class="ws-av" id="wsBtnAv"></span></button>
           <button type="button" class="btn icon tools-open" aria-label="Metronom ve tuner"><svg class="i" aria-hidden="true"><use href="#i-metro"/></svg></button>
           <button type="button" id="btnMenu" class="btn icon" aria-label="Menü"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
           </span>
@@ -484,6 +485,27 @@
   </dialog>
 
   <!-- ============ KARE KODLA AKTARIM ============ -->
+  <dialog id="wsDialog" class="ws-dialog">
+    <div class="ws-wrap">
+      <h2>Hoş geldin</h2>
+      <p class="hint" id="wsHint">Çalışmak istediğin alanı seç</p>
+      <div id="wsGrid" class="ws-grid"></div>
+      <button type="button" class="btn" id="wsClose">Kapat</button>
+    </div>
+  </dialog>
+  <dialog id="wsEdit">
+    <form method="dialog" class="ws-edit">
+      <h2 id="wsEditTitle">Alan görünümü</h2>
+      <div class="ws-av big" id="wsEditAv"></div>
+      <label>Emoji <input id="wsEmoji" maxlength="4" placeholder="🎸" autocomplete="off"></label>
+      <div class="row">
+        <label class="btn" for="wsFile">Resim seç</label>
+        <input id="wsFile" type="file" accept="image/*" hidden>
+        <button type="button" class="btn" id="wsNoImg">Resmi kaldır</button>
+      </div>
+      <div class="row"><button type="button" class="btn" id="wsEditCancel">Vazgeç</button><button type="button" class="btn primary" id="wsEditOk">Kaydet</button></div>
+    </form>
+  </dialog>
   <dialog id="pairDialog">
     <header class="dlg-head">
       <h3 id="pairTitle">Kare kodla aktar</h3>

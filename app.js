@@ -1015,6 +1015,15 @@ const Store = (() => {
     return orders;
   };
 
+  // Listenin ait olduğu alan: { listeAdı: grupId }; yazılmayan liste Kişisel alandadır
+  const cleanWs = (raw, categories) => {
+    const out = Object.create(null);
+    if (raw && typeof raw === 'object') {
+      Object.keys(raw).forEach((n) => { if (categories.includes(n) && typeof raw[n] === 'string' && raw[n]) out[n] = raw[n].slice(0, 64); });
+    }
+    return out;
+  };
+
   const parseData = (raw) => {
     if (!raw || !Array.isArray(raw.songs)) throw new Error('Geçersiz Repertone verisi');
     const songs = raw.songs.filter((s) => s && typeof s === 'object').map(normalize);
@@ -1028,6 +1037,7 @@ const Store = (() => {
       songs,
       categories,
       orders: cleanOrders(raw.orders, songs),
+      wsOf: cleanWs(raw.wsOf, categories),
       settings: {
         fontSize: int(settings.fontSize, 12, 44, 20),
         chords: settings.chords === true, // akorlar istenince açılır
@@ -1093,8 +1103,17 @@ const Store = (() => {
 
   const byTitle = (a, b) => a.title.localeCompare(b.title, 'tr');
   // Özel sırası olan listede o sıra; sırada henüz olmayanlar ada göre sona
+  /* Çalışma alanı: '' = Kişisel alan, aksi halde grup kimliği. Listeler alanlara ayrılır */
+  const WS_KEY = 'repertone_ws';
+  let current = '';
+  try { current = localStorage.getItem(WS_KEY) || ''; } catch { /* yok */ }
+  let resolver = { exact: () => undefined, fallback: () => undefined }; // Sync: grup listeleri -> grup kimliği
+  const explicit = (name) => { const v = data.wsOf && data.wsOf[name]; return v === undefined ? undefined : (v === 'p' ? '' : v); };
+  const wsOfList = (name) => resolver.exact(name) ?? explicit(name) ?? resolver.fallback(name) ?? '';
+  const inWs = (name, ws = current) => wsOfList(name) === ws;
+  const mine = (s) => (s.categories.length ? s.categories.some((c) => inWs(c)) : current === '');
   const list = (category) => {
-    const songs = data.songs.filter((s) => !category || s.categories.includes(category)).sort(byTitle);
+    const songs = data.songs.filter((s) => (category ? s.categories.includes(category) : mine(s))).sort(byTitle);
     const order = category && data.orders[category];
     if (!order) return songs;
     const rank = new Map(order.map((id, i) => [id, i]));
@@ -1145,6 +1164,11 @@ const Store = (() => {
   const upsert = (song) => {
     const clean = normalize({ ...song, updatedAt: Date.now() });
     const i = data.songs.findIndex((s) => s.id === clean.id);
+    // Grup alanında listesiz yeni şarkı kaybolmasın: o alanın ilk listesine girer
+    if (i < 0 && current && !clean.categories.some((c) => inWs(c))) {
+      const first = data.categories.find((c) => inWs(c));
+      if (first) clean.categories = [...clean.categories, first];
+    }
     if (i < 0) data.songs.push(clean); else data.songs[i] = clean;
     data.categories = unique([...data.categories, ...clean.categories]);
     syncOrders();
@@ -1199,6 +1223,7 @@ const Store = (() => {
     const existing = data.categories.find((c) => fold(c) === fold(clean));
     if (existing) return existing;
     data.categories.push(clean);
+    data.wsOf[clean] = current || 'p';
     save();
     return clean;
   };
@@ -1213,6 +1238,7 @@ const Store = (() => {
       s.updatedAt = Date.now();
     });
     delete data.orders[name];
+    delete data.wsOf[name];
     save();
   };
 
@@ -1341,6 +1367,14 @@ const Store = (() => {
     onChange: null, syncTeamLibrary, restore, adopt,
     KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
+    get lists() { return data.categories.filter((c) => inWs(c)); },
+    get ws() { return current; },
+    setWs: (id) => {
+      current = id || '';
+      try { localStorage.setItem(WS_KEY, current); } catch { /* yok */ }
+    },
+    setResolver: (fn) => { resolver = fn; },
+    wsOfList,
     get settings() { return data.settings; },
     get snapshot() { return data; },
   };
@@ -1368,7 +1402,7 @@ const Library = (() => {
   const countOf = (name) => Store.list(name).length;
 
   const renderChips = () => {
-    if (category && !Store.categories.includes(category)) category = '';
+    if (category && !Store.lists.includes(category)) category = '';
     const button = $('listPick');
     button.replaceChildren(
       el('span', 'lp-name', category || 'Tümü'),
@@ -1387,14 +1421,14 @@ const Library = (() => {
   };
 
   const newList = () => {
-    const count = Store.categories.length;
+    const count = Store.lists.length;
     const name = Store.addCategory(prompt('Yeni liste / setlist adı:') || '');
     if (!name) return;
     $('listDialog').close();
     category = name;
     reordering = false;
     render();
-    if (Store.categories.length > count) BulkPicker.open(name);
+    if (Store.lists.length > count) BulkPicker.open(name);
   };
 
   const renderListDialog = () => {
@@ -1422,7 +1456,7 @@ const Library = (() => {
       }
       return item;
     };
-    $('listRows').replaceChildren(row('Tümü', ''), ...Store.categories.map((c) => row(c, c)));
+    $('listRows').replaceChildren(row('Tümü', ''), ...Store.lists.map((c) => row(c, c)));
   };
 
   const openListDialog = () => {
@@ -1448,7 +1482,7 @@ const Library = (() => {
 
   const renderMenuLists = () => {
     const song = Store.get(menuId);
-    $('songMenuLists').replaceChildren(...Store.categories.map((name) => {
+    $('songMenuLists').replaceChildren(...Store.lists.map((name) => {
       const label = el('label', 'check-row');
       const box = el('input');
       box.type = 'checkbox';
@@ -2141,7 +2175,7 @@ const Editor = (() => {
     field('scrollSpeed').value = Speed.toSlider(song.scrollSpeed);
     field('capo').value = song.capo || '';
     field('duration').value = Util.formatDuration(song.duration);
-    $('formCats').replaceChildren(...Store.categories.map((c) => {
+    $('formCats').replaceChildren(...Store.lists.map((c) => {
       const label = el('label');
       const box = el('input');
       box.type = 'checkbox';
@@ -3755,6 +3789,123 @@ const TrashBox = (() => {
   return { init };
 })();
 
+
+/* ================= Çalışma alanları (Kişisel + gruplar) ================= */
+const Workspace = (() => {
+  const { $, el, toast } = Util;
+  const meta = stored('repertone_wsmeta', () => ({}));
+  const SEEN = 'repertone_ws_picked';
+  const key = (id) => id || 'p';
+  const info = (id) => {
+    const m = meta.read()[key(id)] || {};
+    return { emoji: typeof m.emoji === 'string' ? m.emoji.slice(0, 8) : '', img: typeof m.img === 'string' && m.img.startsWith('data:image/') ? m.img : '' };
+  };
+  const setInfo = (id, v) => { const all = meta.read(); all[key(id)] = { emoji: v.emoji || '', img: v.img || '' }; return meta.write(all); };
+  const groups = () => (typeof Sync !== 'undefined' && Sync.groups ? Sync.groups() : []);
+  const items = () => [{ id: '', name: 'Kişisel alan' }, ...groups()];
+  const nameOf = (id) => items().find((i) => i.id === id)?.name || 'Kişisel alan';
+
+  const paint = (node, id, name) => {
+    const v = info(id);
+    node.style.backgroundImage = v.img ? `url("${v.img}")` : '';
+    node.textContent = v.img ? '' : (v.emoji || (name || '?').trim().slice(0, 1).toUpperCase());
+  };
+  const renderButton = () => paint($('wsBtnAv'), Store.ws, nameOf(Store.ws));
+
+  const choose = (id) => {
+    Store.setWs(id);
+    try { sessionStorage.setItem(SEEN, '1'); } catch { /* yok */ }
+    $('wsDialog').close();
+    renderButton();
+    Library.render();
+  };
+
+  let editing = null;
+  let draft = null;
+  const showDraft = () => {
+    const n = $('wsEditAv');
+    n.style.backgroundImage = draft.img ? `url("${draft.img}")` : '';
+    n.textContent = draft.img ? '' : (draft.emoji || nameOf(editing).slice(0, 1).toUpperCase());
+  };
+  const openEdit = (id) => {
+    editing = id;
+    draft = { ...info(id) };
+    $('wsEditTitle').textContent = nameOf(id);
+    $('wsEmoji').value = draft.emoji;
+    showDraft();
+    $('wsEdit').showModal();
+  };
+  // Resmi cihazda küçültür (en çok 160 piksel, kare kırpma); sunucuya gitmez
+  const shrink = (file) => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.width, img.height);
+      const c = document.createElement('canvas');
+      c.width = 160; c.height = 160;
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 160, 160);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('resim')); };
+    img.src = url;
+  });
+
+  const renderGrid = () => {
+    $('wsGrid').replaceChildren(...items().map((i) => {
+      const b = el('div', `ws-item${i.id === Store.ws ? ' on' : ''}`);
+      b.setAttribute('role', 'button');
+      b.tabIndex = 0;
+      const av = el('span', 'ws-av');
+      paint(av, i.id, i.name);
+      const pen = el('button', 'ws-edit-badge', '✎');
+      pen.type = 'button';
+      pen.setAttribute('aria-label', `${i.name} görünümünü değiştir`);
+      pen.onclick = (e) => { e.stopPropagation(); openEdit(i.id); };
+      b.append(av, el('span', 'ws-name', i.name), pen);
+      b.onclick = () => choose(i.id);
+      b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(i.id); } };
+      return b;
+    }));
+  };
+  const open = () => {
+    if (!items().some((i) => i.id === Store.ws)) Store.setWs('');
+    renderGrid();
+    if (!$('wsDialog').open) $('wsDialog').showModal();
+  };
+
+  // Açılışta: grubu olan kişi bir kez alanını seçer
+  const start = () => {
+    if (!items().some((i) => i.id === Store.ws)) { Store.setWs(''); Library.render(); }
+    renderButton();
+    let seen = false;
+    try { seen = sessionStorage.getItem(SEEN) === '1'; } catch { /* yok */ }
+    if (!seen && groups().length) open();
+  };
+
+  const init = () => {
+    $('wsBtn').onclick = open;
+    $('wsClose').onclick = () => { try { sessionStorage.setItem(SEEN, '1'); } catch { /* yok */ } $('wsDialog').close(); };
+    $('wsEmoji').oninput = () => { draft.emoji = $('wsEmoji').value.trim(); showDraft(); };
+    $('wsFile').onchange = async () => {
+      const f = $('wsFile').files[0];
+      $('wsFile').value = '';
+      if (!f) return;
+      try { draft.img = await shrink(f); showDraft(); } catch { toast('Resim okunamadı'); }
+    };
+    $('wsNoImg').onclick = () => { draft.img = ''; showDraft(); };
+    $('wsEditCancel').onclick = () => $('wsEdit').close();
+    $('wsEditOk').onclick = () => {
+      if (!setInfo(editing, draft)) toast('Kaydedilemedi: depolama dolu');
+      $('wsEdit').close();
+      renderGrid();
+      renderButton();
+    };
+    renderButton();
+  };
+  return { init, start, open, renderButton, nameOf, items };
+})();
+
 /* ================= Başlat ================= */
 Store.load();
 UI.init();
@@ -3764,6 +3915,7 @@ Ocr.init();
 Stage.init();
 Transfer.init();
 BulkPicker.init();
+Workspace.init();
 TrashBox.init();
 Library.render();
 // tools.js bu dosyadan sonra yüklenir
@@ -3794,10 +3946,10 @@ const Boot = (() => {
 
   const hide = () => {
     node.classList.add('out');
-    setTimeout(() => { node.hidden = true; node.classList.remove('out'); }, 500);
+    setTimeout(() => { node.hidden = true; node.classList.remove('out'); Workspace.start(); }, 500);
   };
   const run = () => {
-    if (!navigator.onLine) return; // çevrimdışı: bekletme, kayıtlı şarkılarla aç
+    if (!navigator.onLine) { setTimeout(() => Workspace.start(), 300); return; } // çevrimdışı: bekletme, kayıtlı şarkılarla aç
     const started = Date.now();
     node.hidden = false;
     node.classList.remove('done', 'out');
@@ -3826,7 +3978,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 42; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 43; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

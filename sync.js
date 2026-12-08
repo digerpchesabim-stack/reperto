@@ -1851,6 +1851,11 @@ const Sync = (() => {
     $('welcomeLogin').onclick = () => openAccount('login');
     $('welcomePair').onclick = () => openPair('recv');
     $('btnMenu').addEventListener('click', renderUI); // liste adları güncel görünsün
+    Store.setResolver({
+      // Grubun seçili listeleri o gruba aittir; "hepsi" paylaşan grup yalnızca atanmamış listeleri alır
+      exact: (name) => teams().find((t) => (isOwner(t) ? !t.all && t.lists.includes(name) : t.state?.categories?.includes(name)))?.id,
+      fallback: (name) => teams().find((t) => isOwner(t) && t.all)?.id,
+    });
     Store.onChange = () => teams().forEach((t) => { if (isOwner(t) || t.edit) schedule(t); });
     window.addEventListener('online', start);
     window.addEventListener('hashchange', readLink);
@@ -1871,7 +1876,7 @@ const Sync = (() => {
   // Başka birinin kurduğu gruptan gelen şarkı mı? (ton kilidini yalnızca kurucu değiştirir)
   const isMemberCopy = (id) => teams().some((t) => !isOwner(t) && t.state?.songIds?.includes(id));
 
-  return { init, get ready() { return ready; }, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
+  return { init, groups: () => teams().map((t) => ({ id: t.id, name: t.name, owner: isOwner(t) })), get ready() { return ready; }, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
 })();
 
 Sync.init();
