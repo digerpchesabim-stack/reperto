@@ -1218,10 +1218,15 @@ const Store = (() => {
     return true;
   };
 
+  // Aynı ad ya da çakışma sonrası "Ad (2)" biçimindeki liste, o alanda
+  const findList = (name, ws) => {
+    const f = fold(name);
+    return data.categories.find((c) => wsOfList(c) === ws && (fold(c) === f || (fold(c).startsWith(`${f} (`) && /^ \(\d+\)$/.test(c.slice(name.length)))));
+  };
   const addCategory = (name, ws = current) => {
     const clean = str(name, 40);
     if (!clean) return '';
-    const existing = data.categories.find((c) => fold(c) === fold(clean) && wsOfList(c) === ws);
+    const existing = findList(clean, ws);
     if (existing) return existing;
     // Liste adları cihaz genelinde tektir: başka alanda aynı ad varsa numara eklenir
     let unique2 = clean;
@@ -1375,7 +1380,7 @@ const Store = (() => {
   const sameContent = (a, b) => JSON.stringify(TAKE_FIELDS.map((f) => a[f] ?? '')) === JSON.stringify(TAKE_FIELDS.map((f) => b[f] ?? ''));
   const planCopy = (songs, listName, ws) => {
     const clean = str(listName, 40);
-    const existing = data.categories.find((c) => fold(c) === fold(clean) && wsOfList(c) === ws);
+    const existing = findList(clean, ws);
     const have = existing ? data.songs.filter((s) => s.categories.includes(existing)) : [];
     const key = (s) => `${fold(s.title)}|${fold(s.artist)}`;
     const plan = { name: clean, ws, added: [], updated: [] };
@@ -1404,13 +1409,27 @@ const Store = (() => {
     return name;
   };
 
+  // Aynı listede aynı kaynaktan (ya da aynı ad+sanatçıdan) gelen yinelenenleri temizler; en yeni kalır
+  const findDuplicates = () => {
+    const seen = new Map();
+    const drop = new Set();
+    [...data.songs].sort((a, b) => b.updatedAt - a.updatedAt).forEach((s) => {
+      s.categories.forEach((c) => {
+        const key = `${c}|${s.src ? `S${s.src}` : `T${fold(s.title)}|${fold(s.artist)}`}`;
+        if (seen.has(key) && seen.get(key) !== s.id && !(s.categories.some((x) => x !== c))) drop.add(s.id);
+        else if (!seen.has(key)) seen.set(key, s.id);
+      });
+    });
+    return [...drop];
+  };
+
   const replace = (incoming) => {
     data = { ...incoming, settings: data.settings };
     save();
   };
 
   return {
-    onChange: null, syncTeamLibrary, restore, adopt, planCopy, applyCopy,
+    onChange: null, syncTeamLibrary, restore, adopt, planCopy, applyCopy, findDuplicates,
     KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get lists() { return data.categories.filter((c) => inWs(c)); },
@@ -1738,57 +1757,56 @@ const Library = (() => {
     renderList();
   };
 
-  /* Sağa kaydır: düzenle (yeşil). Sola kaydır: sil (sarı); önce sorulur */
-  const removeFlow = (song) => {
+  /* Şarkı işlemleri: ⋯ menüsü; silmeden önce sorulur */
+  const removeFromList = (song) => {
+    if (SongLock.refuse(song.id) || !category) return;
+    if (!confirm(`"${song.title}" şarkısı "${category}" listesinden silinecek. Emin misin?`)) return;
+    const current = Store.get(song.id);
+    if (!current) return;
+    Store.upsert({ ...current, categories: current.categories.filter((c) => c !== category) });
+    render();
+    toast('Listeden çıkarıldı');
+  };
+  const removeSong = (song) => {
     if (SongLock.refuse(song.id)) return;
-    if (category) {
-      if (!confirm(`"${song.title}" şarkısı "${category}" listesinden silinecek. Emin misin?`)) return;
-      const current = Store.get(song.id);
-      if (!current) return;
-      Store.upsert({ ...current, categories: current.categories.filter((c) => c !== category) });
-      render();
-      toast('Listeden çıkarıldı');
-      return;
-    }
     if (!confirm(`"${song.title}" şarkısı silinecek. Emin misin?`)) return;
     if (!Store.remove(song.id)) return;
     Store.pruneImages();
     render();
     toast('Silindi');
   };
-  const swipe = (li, btn, song) => {
-    let sx = 0;
-    let sy = 0;
-    let dx = 0;
-    let on = false;
-    const reset = () => {
-      on = false;
-      btn.style.transition = '';
-      btn.style.transform = '';
-      delete li.dataset.swipe;
+  let actionId = null;
+  const openActions = (id) => {
+    const song = Store.get(id);
+    if (!song || Store.settings.live) return;
+    actionId = id;
+    $('actTitle').textContent = song.title;
+    $('actRemoveList').hidden = !category;
+    $('actRemoveList').lastChild.textContent = category ? ` "${category}" listesinden çıkar` : '';
+    $('actionDialog').showModal();
+  };
+  const initActions = () => {
+    const dialog = $('actionDialog');
+    dialog.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => dialog.close(); });
+    const song = () => Store.get(actionId);
+    $('actEdit').onclick = () => { dialog.close(); if (song()) Editor.open(actionId); };
+    $('actTake').onclick = () => {
+      const s = song();
+      if (!s) { dialog.close(); return; }
+      dialog.close();
+      Take.open({ ids: [s.id], list: category || s.categories.find((c) => Store.lists.includes(c)) || '', label: `"${s.title}"` });
     };
-    btn.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; dx = 0; on = false; });
-    btn.addEventListener('pointermove', (e) => {
-      if (!e.buttons || Store.settings.live || reordering) return;
-      dx = e.clientX - sx;
-      if (!on && Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(e.clientY - sy) * 1.6) {
-        on = true;
-        held = true;
-        try { btn.setPointerCapture(e.pointerId); } catch { /* yok */ }
-      }
-      if (!on) return;
-      btn.style.transition = 'none';
-      btn.style.transform = `translateX(${Math.max(-130, Math.min(130, dx))}px)`;
-      li.dataset.swipe = dx > 0 ? 'edit' : 'del';
-    });
-    const end = () => {
-      if (!on) return;
-      const gone = dx;
-      reset();
-      if (gone > 90) { if (Store.get(song.id)) Editor.open(song.id); } else if (gone < -90) removeFlow(song);
+    $('actRemoveList').onclick = () => { const s = song(); dialog.close(); if (s) removeFromList(s); };
+    $('btnDedupe').onclick = () => {
+      const ids = Store.findDuplicates();
+      if (!ids.length) { toast('Yinelenen şarkı yok'); return; }
+      if (!confirm(`${ids.length} yinelenen şarkı silinecek (her birinin en yeni kopyası kalır; silinenler 30 gün kutuda durur). Emin misin?`)) return;
+      ids.forEach((id) => Store.remove(id));
+      Store.pruneImages();
+      render();
+      toast(`${ids.length} şarkı temizlendi`);
     };
-    btn.addEventListener('pointerup', end);
-    btn.addEventListener('pointercancel', () => { if (on) reset(); });
+    $('actDelete').onclick = () => { const s = song(); dialog.close(); if (s) removeSong(s); };
   };
 
   const card = (song, snippet, number) => {
@@ -1828,7 +1846,6 @@ const Library = (() => {
       Stage.open(song.id);
     };
     longPress(btn, song.id);
-    swipe(li, btn, song);
     if (!Store.settings.live) btn.setAttribute('aria-description', 'Seçenekler için basılı tut');
     li.append(btn);
     if (song.referenceUrl) {
@@ -1839,6 +1856,14 @@ const Library = (() => {
       link.setAttribute('aria-label', `${song.title}: dinle`);
       link.append(UI.icon('headphones'), 'Dinle');
       li.append(link);
+    }
+    if (!Store.settings.live) {
+      const more = el('button', 'btn more-btn');
+      more.type = 'button';
+      more.setAttribute('aria-label', `${song.title}: işlemler`);
+      more.append(UI.icon('more'));
+      more.onclick = () => openActions(song.id);
+      li.append(more);
     }
     return li;
   };
@@ -2014,6 +2039,7 @@ const Library = (() => {
 
   const init = () => {
     initMenu();
+    initActions();
     initMode();
     $('btnTone').onclick = () => {
       tonesOpen = !tonesOpen;
@@ -4128,7 +4154,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 47; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 48; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
