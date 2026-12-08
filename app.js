@@ -21,6 +21,7 @@ const Util = (() => {
 
   // Türkçe karakter duyarsız karşılaştırma metni
   const MAP = { 'ı': 'i', 'ş': 's', 'ğ': 'g', 'ç': 'c', 'ö': 'o', 'ü': 'u', 'â': 'a', 'î': 'i', 'û': 'u' };
+  const twinKey = (s) => `${fold(s.title).trim().replace(/\s+/g, ' ')}|${fold(s.artist).trim().replace(/\s+/g, ' ')}`;
   const fold = (s) => String(s || '').normalize('NFC').toLocaleLowerCase('tr')
     .replace(/[ışğçöüâîû]/g, (c) => MAP[c]);
 
@@ -46,7 +47,7 @@ const Util = (() => {
     ? `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
     : '');
 
-  return { $, el, uid, clamp, fold, toast, parseDuration, formatDuration };
+  return { $, el, uid, clamp, fold, twinKey, toast, parseDuration, formatDuration };
 })();
 
 /* ================= Music (akor / transpoze) ================= */
@@ -1847,13 +1848,6 @@ const Library = (() => {
     const badges = el('span', 'badges');
     badges.append(el('span', 'badge', song.rhythm));
     if (category) badges.append(el('span', 'badge played', Plays.ago(song)));
-    else if (song.categories.length) {
-      const [first, ...rest] = song.categories;
-      const tag = el('span', 'badge list-tag');
-      tag.append(el('span', 'list-name', first), rest.length ? `+${rest.length}` : '');
-      tag.title = song.categories.join(', ');
-      badges.append(tag);
-    }
     const mark = Marks.get(song.id);
     if (mark) badges.append(el('span', 'badge mark', mark === 'new' ? 'Yeni' : 'Güncellendi'));
     if (MyNotes.get(song.id)) badges.append(el('span', 'badge', 'Notun var'));
@@ -1980,7 +1974,14 @@ const Library = (() => {
       ? new Map(members.map((s, i) => [s.id, i + 1])) : new Map();
     const query = fold($('search').value).trim().replace(/\s+/g, ' ');
     const hits = [];
+    const seen = new Set();
     arrange(Store.list(category).filter(byArtist)).forEach((song) => {
+      // Aynı şarkı birden fazla kayıtta/listede olsa da ana sayfada tek satır
+      if (!category) {
+        const k = Util.twinKey(song);
+        if (seen.has(k)) return;
+        seen.add(k);
+      }
       const hit = match(song, query);
       if (hit) hits.push({ song, snippet: hit.snippet });
     });
@@ -2980,7 +2981,8 @@ const Stage = (() => {
   // Listenin içinden açıldıysa o liste; "Tümü"den açıldıysa şarkının listeleri; listesizse ana sayfa
   const renderBack = (song) => {
     const from = Library.category;
-    const names = from && song.categories.includes(from) ? [from] : song.categories;
+    const all = [...new Set(Store.list('').filter((x) => Util.twinKey(x) === Util.twinKey(song)).flatMap((x) => x.categories))];
+    const names = from && all.includes(from) ? [from] : all;
     $('stBack').replaceChildren(...(names.length ? names : ['']).map((name) => {
       const btn = Util.el('button', 'btn wide');
       btn.type = 'button';
@@ -4180,7 +4182,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 50; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 51; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
