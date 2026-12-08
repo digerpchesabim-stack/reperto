@@ -176,6 +176,7 @@ const Sync = (() => {
   ]);
 
   let loading = null;
+  const resetConnection = () => { backend = null; loading = null; };
   const connectFirebase = () => {
     if (backend) return Promise.resolve(backend);
     loading ||= (async () => {
@@ -186,12 +187,20 @@ const Sync = (() => {
       const instance = app.getApps().find((a) => a.name === name) || app.initializeApp(settings, name);
       const session = auth.getAuth(instance);
       await within(session.authStateReady());
-      if (!session.currentUser) await within(auth.signInAnonymously(session));
+      if (!session.currentUser) {
+        const acct = me?.account;
+        // Hesabı olan cihaz oturum kaybolursa aynı hesapla geri girer; böylece kimlik (uid) değişmez
+        const back = acct?.authPass
+          ? await within(auth.signInWithEmailAndPassword(session, authEmail(acct.h), acct.authPass)).then(() => true, () => false)
+          : false;
+        if (!back) await within(auth.signInAnonymously(session));
+      }
       const db = store.getFirestore(instance);
       const ref = (p) => store.doc(db, p);
       const data = (snap) => (snap.exists() ? snap.data() : null);
       backend = {
         uid: session.currentUser.uid,
+        auth, session,
         get: async (p) => data(await within(store.getDocFromServer(ref(p)))),
         set: (p, value) => within(store.setDoc(ref(p), value)),
         remove: (p) => within(store.deleteDoc(ref(p))),
@@ -1197,13 +1206,18 @@ const Sync = (() => {
       return data.app === 'repertone-recovery' && Boolean(data.me.secret) && await codeOf(data.me.pub) === data.me.code;
     } catch { return false; }
   };
+  // Alınamayacak durumlarda neden yazılır; boş dönerse alınabilir
+  const recoveryBlock = async (data) => {
+    if (!await validRecovery(data)) return 'Geçerli bir kurtarma verisi değil';
+    if (teams().length && me?.code !== data.me.code) return 'Bu cihazda başka kimliğin grupları var; önce onlardan ayrıl';
+    if (Store.settings.live) return 'Önce Prova moduna dön';
+    return '';
+  };
 
   // Kimliği ve grupları bu cihaza alır (dosya, hesap ya da kare kod; hepsi aynı yoldan)
   const applyRecovery = async (data, { account = null, ask = true } = {}) => {
-    if (!await validRecovery(data)) { toast('Geçerli bir kurtarma verisi değil'); return false; }
-    // Yarım kalan kurtarma aynı veriyle yeniden denenebilir
-    if (teams().length && me?.code !== data.me.code) { toast('Bu cihazda başka kimliğin grupları var; önce onlardan ayrıl'); return false; }
-    if (Store.settings.live) { toast('Önce Prova moduna dön'); return false; }
+    const block = await recoveryBlock(data);
+    if (block) { toast(block); return false; }
     if (ask && !confirm(`${data.me.name} (${pretty(data.me.code)}) kimliği bu cihaza alınsın mı? Eski cihaz gruplardan düşer.`)) return false;
     const server = await connectFirebase();
     const { name, code, pub, priv, secret } = data.me;
@@ -1235,27 +1249,31 @@ const Sync = (() => {
     let data;
     try { data = JSON.parse(await file.text()); } catch { toast('Geçerli bir kurtarma dosyası değil'); return; }
     if (!await validRecovery(data)) { toast('Geçerli bir kurtarma dosyası değil'); return; }
-    if (teams().length && me?.code !== data.me.code) { toast('Bu cihazda başka kimliğin grupları var; önce onlardan ayrıl'); return; }
-    if (Store.settings.live) { toast('Önce Prova moduna dön'); return; }
     action(() => applyRecovery(data));
   };
 
   /* ---- Hesap (kullanıcı adı + şifre) ve kare kodla aktarım ---- */
   const KDF_ITER = 600000;
+  const ACCT_SALT = toBase64(utf8.encode('v2'));
   const normUser = (text) => String(text || '').trim().toLocaleLowerCase('tr')
     .replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c');
   const userHash = async (user) => hex(await crypto.subtle.digest('SHA-256', utf8.encode(`repertone:user:${user}`)));
+  const authEmail = (h) => `${h.slice(0, 32)}@repertone.app`;
   const kdf = async (secret, salt, iterations, bits) => {
     const base = await crypto.subtle.importKey('raw', utf8.encode(secret), 'PBKDF2', false, ['deriveBits']);
     return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, base, bits));
   };
   const aesKey = (bytes) => crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
-  // Veri anahtarı şifreyle sarılır; şifre cihazda tutulmaz, kasa şifresiz güncellenebilir
-  const wrapData = async (password, dk, salt, iter) => {
-    const kek = await aesKey(await kdf(password, salt, iter, 256));
+  // Tek türetmeden iki parça: ilki Firebase giriş şifresi (Google gerçek şifreyi görmez), ikincisi kasa anahtarı
+  const deriveAccount = async (user, password) => {
+    const bits = await kdf(password, utf8.encode(`repertone:acct:${user}`), KDF_ITER, 512);
+    return { authPass: toBase64(bits.slice(0, 32)), kek: await aesKey(bits.slice(32)) };
+  };
+  // Veri anahtarı şifreden türeyen anahtarla sarılır; şifre cihazda tutulmaz, kasa şifresiz güncellenebilir
+  const wrapData = async (kek, dk) => {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const wrap = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, kek, dk));
-    return { salt: toBase64(salt), iter, wrapIv: toBase64(iv), wrap: toBase64(wrap) };
+    return { salt: ACCT_SALT, iter: KDF_ITER, wrapIv: toBase64(iv), wrap: toBase64(wrap) };
   };
   const teamsMark = () => JSON.stringify(recoveryContent().teams);
   const vaultDoc = async (acct) => ({
@@ -1268,18 +1286,44 @@ const Sync = (() => {
       throw error;
     }
   };
+  const authFail = (error) => {
+    const code = String(error?.code || '');
+    if (code.includes('operation-not-allowed')) return soft('Firebase\'te E-posta/Şifre girişi açık değil');
+    if (/email-already-in-use|credential-already-in-use/.test(code)) return soft('Bu kullanıcı adı alınmış');
+    if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(code)) return soft('Kullanıcı adı ya da şifre yanlış');
+    if (code.includes('requires-recent-login')) return soft('Çıkış yapıp tekrar giriş yap, sonra dene');
+    if (code.includes('too-many-requests')) return soft('Çok fazla deneme; biraz bekle');
+    return error;
+  };
+  const accountInfo = (acct) => ({ user: acct.user, h: acct.h, dk: acct.dk, authPass: acct.authPass, salt: acct.salt, iter: acct.iter, wrapIv: acct.wrapIv, wrap: acct.wrap });
+  const goodAccount = (a) => a && typeof a === 'object' && ['user', 'h', 'dk', 'authPass', 'salt', 'wrapIv', 'wrap'].every((k) => typeof a[k] === 'string')
+    && /^[0-9a-f]{64}$/.test(a.h) && Number.isInteger(a.iter) && a.iter <= 2000000;
+  // Hesaba giriş: aynı hesapla giren cihazlar aynı kimliği (uid) paylaşır ve birlikte çalışır
+  const signInAccount = async (server, acct) => {
+    try { await server.auth.signInWithEmailAndPassword(server.session, authEmail(acct.h), acct.authPass); } catch (error) { throw authFail(error); }
+    resetConnection();
+  };
 
   const createAccount = async (userText, password) => {
     const user = normUser(userText);
     if (!me) throw soft('Önce adını kaydet');
-    if (!/^[a-z0-9._-]{3,30}$/.test(user)) throw soft('Kullanıcı adı 3-30 karakter: harf, rakam, nokta, tire');
+    if (!/^[a-z0-9][a-z0-9._-]{1,28}[a-z0-9]$/.test(user)) throw soft('Kullanıcı adı 3-30 karakter: harf, rakam, nokta, tire');
     if (password.length < 8) throw soft('Şifre en az 8 karakter olsun');
     await buildRecovery();
     const server = await connectFirebase();
     const h = await userHash(user);
     if (await readVault(server, h)) throw soft('Bu kullanıcı adı alınmış');
+    const { authPass, kek } = await deriveAccount(user, password);
+    const email = authEmail(h);
+    const current = server.session.currentUser;
+    if (current.email !== email) {
+      // Anonim oturum hesaba bağlanır; uid değişmez, bu yüzden gruplar ve kodun aynen kalır
+      try {
+        await server.auth.linkWithCredential(current, server.auth.EmailAuthProvider.credential(email, authPass));
+      } catch (error) { throw authFail(error); }
+    }
     const dk = crypto.getRandomValues(new Uint8Array(32));
-    const acct = { user, h, dk: toBase64(dk), ...(await wrapData(password, dk, crypto.getRandomValues(new Uint8Array(16)), KDF_ITER)) };
+    const acct = { user, h, dk: toBase64(dk), authPass, ...(await wrapData(kek, dk)) };
     try { await server.set(`vaults/${h}`, await vaultDoc(acct)); } catch (error) {
       if (denied(error)) throw soft(RULES_MSG);
       throw error;
@@ -1296,17 +1340,21 @@ const Sync = (() => {
     if (!user || !password) throw soft('Kullanıcı adı ve şifreyi yaz');
     const server = await connectFirebase();
     const h = await userHash(user);
+    const { authPass, kek } = await deriveAccount(user, password);
     const doc = await readVault(server, h);
     if (!doc || !Number.isInteger(doc.iter) || doc.iter > 2000000) throw wrong;
     let dk;
     let bundle;
     try {
-      const kek = await aesKey(await kdf(password, fromBase64(doc.salt), doc.iter, 256));
       dk = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(doc.wrapIv) }, kek, fromBase64(doc.wrap)));
       bundle = await open(doc, await aesKey(dk));
     } catch { throw wrong; }
-    const acct = { user, h, dk: toBase64(dk), salt: doc.salt, iter: doc.iter, wrapIv: doc.wrapIv, wrap: doc.wrap };
-    if (!await applyRecovery(bundle, { account: acct })) return false;
+    const block = await recoveryBlock(bundle);
+    if (block) throw soft(block);
+    if (!confirm(`${bundle.me.name} (${pretty(bundle.me.code)}) hesabı bu cihaza alınsın mı? Diğer cihazlarında da çalışmaya devam eder.`)) return false;
+    const acct = { user, h, dk: toBase64(dk), authPass, salt: doc.salt, iter: doc.iter, wrapIv: doc.wrapIv, wrap: doc.wrap };
+    await signInAccount(server, acct);
+    if (!await applyRecovery(bundle, { account: acct, ask: false })) return false;
     me.account.mark = teamsMark();
     saveMe();
     return true;
@@ -1316,9 +1364,10 @@ const Sync = (() => {
     const acct = me?.account;
     if (!acct) throw soft('Önce giriş yap');
     if (password.length < 8) throw soft('Şifre en az 8 karakter olsun');
-    const wrapped = await wrapData(password, fromBase64(acct.dk), crypto.getRandomValues(new Uint8Array(16)), KDF_ITER);
-    const next = { ...acct, ...wrapped };
     const server = await connectFirebase();
+    const { authPass, kek } = await deriveAccount(acct.user, password);
+    try { await server.auth.updatePassword(server.session.currentUser, authPass); } catch (error) { throw authFail(error); }
+    const next = { ...acct, authPass, ...(await wrapData(kek, fromBase64(acct.dk))) };
     await server.set(`vaults/${acct.h}`, await vaultDoc(next));
     me.account = { ...next, mark: teamsMark() };
     saveMe();
@@ -1369,6 +1418,7 @@ const Sync = (() => {
   const startPairing = async () => {
     if (!me) throw soft('Önce adını kaydet');
     const bundle = await buildRecovery();
+    if (me.account) bundle.account = accountInfo(me.account);
     const server = await connectFirebase();
     const pin = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => ALPHABET[b % 32]).join('');
     const { id, key } = await pairKeys(pin);
@@ -1393,8 +1443,21 @@ const Sync = (() => {
     if (!doc) throw soft('Kod geçersiz ya da süresi doldu');
     let bundle;
     try { bundle = await open(doc, key); } catch { throw soft('Kod geçersiz'); }
-    if (!await applyRecovery(bundle)) return false;
-    await optional(server.remove(`pairings/${id}`));
+    let done;
+    if (bundle.account) {
+      // Hesaplı cihazdan gelen kod: bu cihaz da aynı hesaba girer ve ikisi birlikte çalışır
+      const block = await recoveryBlock(bundle);
+      if (block) throw soft(block);
+      if (!goodAccount(bundle.account)) throw soft('Kod geçersiz');
+      if (!confirm(`${bundle.me.name} (${pretty(bundle.me.code)}) hesabı bu cihaza alınsın mı? Diğer cihazlarında da çalışmaya devam eder.`)) return false;
+      const acct = accountInfo(bundle.account);
+      await signInAccount(server, acct);
+      done = await applyRecovery(bundle, { account: acct, ask: false });
+    } else {
+      done = await applyRecovery(bundle);
+    }
+    if (!done) return false;
+    await optional((await connectFirebase()).remove(`pairings/${id}`));
     return true;
   };
   const pairLink = (pin) => `${location.origin}${location.pathname}#pair=${pin}`;
@@ -1422,9 +1485,9 @@ const Sync = (() => {
     dialog.dataset.mode = mode;
     $('acctTitle').textContent = create ? 'Hesap oluştur' : change ? 'Şifreyi değiştir' : 'Giriş yap';
     $('acctHint').textContent = create
-      ? 'Kullanıcı adı ve şifreyle başka cihazda giriş yaparsın; kodun ve gruplarının gelir. Şifreni unutursan sıfırlanamaz.'
+      ? 'Telefonda ve tablette aynı kullanıcı adı ve şifreyle girersin; ikisi birlikte çalışır. Şifreni unutursan sıfırlanamaz.'
       : change ? 'Yeni şifren en az 8 karakter olsun.'
-        : 'Hesabını bu cihaza alırsın. Eski cihaz gruplardan düşer.';
+        : 'Hesabını bu cihaza alırsın; diğer cihazların da çalışmaya devam eder.';
     $('acctUserRow').hidden = change;
     $('acctPass2Row').hidden = !create && !change;
     $('acctPassLabel').firstChild.textContent = change ? 'Yeni şifre' : 'Şifre';
@@ -1483,6 +1546,7 @@ const Sync = (() => {
   const openPair = (mode, pin = '') => {
     const send = mode === 'send';
     $('pairTitle').textContent = send ? 'Başka cihaza aktar' : 'Kare kodla bu cihaza al';
+    $('pairNote').textContent = me?.account ? 'Hesabın açık: diğer cihaz da aynı hesaba girer, ikisi birlikte çalışır.' : 'Hesap oluşturmadan aktarırsan kimlik yeni cihaza taşınır ve bu cihaz gruplardan düşer. İki cihazda birlikte çalışmak için önce hesap oluştur.';
     $('pairSend').hidden = !send;
     $('pairRecv').hidden = send;
     $('pairErr').textContent = '';
