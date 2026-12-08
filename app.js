@@ -3823,7 +3823,9 @@ const Workspace = (() => {
   };
   const setInfo = (id, v) => { const all = meta.read(); all[key(id)] = { emoji: v.emoji || '', img: v.img || '' }; return meta.write(all); };
   const groups = () => (typeof Sync !== 'undefined' && Sync.groups ? Sync.groups() : []);
-  const items = () => [{ id: '', name: 'Kişisel alan' }, ...groups()];
+  // Kişisel alan, profildeki adla görünür
+  const myName = () => { try { return String(JSON.parse(localStorage.getItem('repertone_me'))?.name || '').trim().slice(0, 30); } catch { return ''; } };
+  const items = () => [{ id: '', name: myName() || 'Kişisel alan' }, ...groups()];
   const nameOf = (id) => items().find((i) => i.id === id)?.name || 'Kişisel alan';
 
   const paint = (node, id, name) => {
@@ -3873,6 +3875,7 @@ const Workspace = (() => {
   });
 
   const renderGrid = () => {
+    $('wsTitle').textContent = myName() ? `Hoş geldin ${myName()}` : 'Hoş geldin';
     $('wsGrid').replaceChildren(...items().map((i) => {
       const b = el('div', `ws-item${i.id === Store.ws ? ' on' : ''}`);
       b.setAttribute('role', 'button');
@@ -4000,7 +4003,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 44; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 45; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
