@@ -27,6 +27,7 @@
     <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4V8Z"/><circle cx="12" cy="13" r="3.5"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
     <symbol id="i-metro" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l4 18H5L9 3ZM12 15l6-9M7 16h10"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
@@ -58,6 +59,7 @@
           <h1>Reper<span class="wm-tone">tone</span></h1>
           <span class="head-actions">
           <button type="button" id="wsBtn" class="ws-btn" aria-label="Grup seç"><span class="ws-av" id="wsBtnAv"></span></button>
+          <button type="button" id="bellBtn" class="btn icon bell-btn" aria-label="Bildirimler"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span id="bellCount" class="bell-count" hidden></span></button>
           <button type="button" class="btn icon tools-open" aria-label="Metronom ve tuner"><svg class="i" aria-hidden="true"><use href="#i-metro"/></svg></button>
           <button type="button" id="btnMenu" class="btn icon" aria-label="Menü"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
           </span>
@@ -103,7 +105,6 @@
       <div id="updateBar" class="edit-only pending update-bar" role="status" hidden>
         <span>Yeni sürüm hazır</span><button type="button" id="btnUpdate" class="btn accent">Yenile</button>
       </div>
-      <div id="invites" class="edit-only"></div>
       <p id="libPending" class="pending" role="status" hidden>Gruptan güncelleme bekliyor · Provaya dönünce uygulanacak</p>
       <div id="artistBar" class="artist-bar" hidden></div>
       <ul id="songList" class="song-list"></ul>
@@ -420,19 +421,24 @@
       <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
     </header>
     <div class="dlg-body">
-      <details id="themePick" class="theme-pick">
-        <summary id="themeSummary">Renk paleti</summary>
+      <div class="edit-only dlg-group set-list">
+      <details class="set-sec"><summary id="themeSummary">Görünüm</summary>
+<div class="set-body">
+      <div id="themePick" class="theme-pick">
+        
         <div id="themes" class="themes" role="group" aria-label="Tema"></div>
-      </details>
-      <div class="edit-only dlg-group">
-      <h4>Ben</h4>
+      </div>
+</div></details>
+      <details class="set-sec "><summary>Profil ve hesap</summary>
+<div class="set-body">
+      
       <p id="meCode" class="me-code"></p>
       <label>Adım<input id="meName" maxlength="40" autocomplete="name"></label>
       <button type="button" id="btnMeSave" class="btn wide">Adı Kaydet</button>
       <button type="button" id="btnMeCopy" class="btn wide" hidden>Kodumu Kopyala</button>
       <button type="button" id="btnMeQr" class="btn wide" hidden>Kare Kodumu Göster</button>
       <div id="qrBox" class="qr-box" hidden></div>
-      <h4>Hesap ve cihazlar</h4>
+      
       <p id="acctNote" class="hint"></p>
       <button type="button" id="btnAcctCreate" class="btn wide accent">Hesap Oluştur</button>
       <button type="button" id="btnAcctLogin" class="btn wide">Giriş Yap</button>
@@ -447,7 +453,10 @@
         <button type="button" id="btnRecoveryLoad" class="btn wide">Kurtarma Dosyasından Yükle</button>
         <input type="file" id="recoveryFile" accept=".json,application/json" hidden>
       </details>
-      <h4>Grup paylaşımı</h4>
+</div></details>
+      <details class="set-sec "><summary>Gruplar</summary>
+<div class="set-body">
+      
       <p id="teamNote" class="hint" hidden>Çalışması için Firebase kurulumu gerekiyor (henüz yapılmadı).</p>
       <div id="teamList" class="dlg-group"></div>
       <div id="teamNew" class="dlg-group">
@@ -455,15 +464,20 @@
         <label>Yeni grubun adı<input id="teamName" maxlength="40" autocomplete="off"></label>
         <button type="button" id="btnTeamCreate" class="btn wide accent">Grup Kur</button>
       </div>
+      <button type="button" id="btnPullOpen" class="btn wide">Başka gruptan şarkı al</button>
+</div></details>
+      <details class="set-sec "><summary>Veri, yedek ve arama</summary>
+<div class="set-body">
       <button type="button" id="btnTrash" class="btn wide">Silinenler</button>
-      <h4>Yedek ve paylaşım</h4>
+      
       <button type="button" id="btnExport" class="btn wide" data-icon="download">Dışa Aktar (.json)</button>
       <button type="button" id="btnImport" class="btn wide" data-icon="upload">İçe Aktar (.json)</button>
       <input type="file" id="importFile" accept=".json,application/json" hidden>
       <p class="hint">Dosyayı WhatsApp'tan grup arkadaşlarına gönderebilirsin.</p>
-      <h4>İnternet araması</h4>
+      
       <label>Arama anahtarı (Tavily)<input id="searchKey" type="password" autocomplete="off" spellcheck="false" placeholder="tvly-…"></label>
       <p class="hint">Anahtar <a href="https://app.tavily.com" target="_blank" rel="noopener noreferrer">app.tavily.com</a> adresinden alınır; yalnızca bu telefonda saklanır.</p>
+</div></details>
       </div>
       <p id="appVersion" class="hint"></p>
     </div>
@@ -491,7 +505,6 @@
       <h2 id="wsTitle">Hoş geldin</h2>
       <p class="hint" id="wsHint">Çalışmak istediğin alanı seç</p>
       <div id="wsGrid" class="ws-grid"></div>
-      <button type="button" class="btn" id="wsPull">Başka gruptan şarkı al</button>
       <button type="button" class="btn" id="wsClose">Devam</button>
     </div>
   </dialog>
@@ -506,6 +519,16 @@
       <p class="hint" id="pullNote"></p>
       <div class="row"><button type="button" class="btn" id="pullCancel">Vazgeç</button><button type="button" class="btn primary" id="pullGo">Al</button></div>
     </form>
+  </dialog>
+  <dialog id="bellDialog">
+    <header class="dlg-head">
+      <h3>Bildirimler</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="dlg-body">
+      <div id="invites"></div>
+      <p id="bellEmpty" class="hint">Bildirim yok.</p>
+    </div>
   </dialog>
   <dialog id="takeDialog" class="ws-dialog">
     <div class="ws-wrap">

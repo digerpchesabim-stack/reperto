@@ -862,7 +862,7 @@ const UI = (() => {
     document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg-main').trim();
     document.querySelectorAll('[data-theme-choice]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme)));
     const summary = document.getElementById('themeSummary');
-    if (summary) summary.textContent = `Renk paleti: ${THEMES[theme] || ''}`;
+    if (summary) summary.textContent = `Görünüm · ${THEMES[theme] || ''}`;
   };
 
   const card = ([id, name]) => {
@@ -883,7 +883,7 @@ const UI = (() => {
       Store.settings.theme = id;
       Store.save();
       apply();
-      document.getElementById('themePick')?.removeAttribute('open');
+      document.getElementById('themeSummary')?.parentElement?.removeAttribute('open');
     };
     return button;
   };
@@ -3997,7 +3997,13 @@ const Workspace = (() => {
 
   const init = () => {
     $('wsBtn').onclick = open;
-    $('wsPull').onclick = () => { $('wsDialog').close(); Sync.openPull(); };
+    $('btnPullOpen').onclick = () => { $('menuDialog').close(); Sync.openPull(); };
+    $('bellBtn').onclick = () => $('bellDialog').showModal();
+    $('bellDialog').querySelector('[data-close]').onclick = () => $('bellDialog').close();
+    // Ayarlar: başlık düğmeleri; biri açılınca öbürleri kapanır
+    document.querySelectorAll('.set-sec').forEach((d) => d.addEventListener('toggle', () => {
+      if (d.open && !window.__noAccordion) document.querySelectorAll('.set-sec').forEach((o) => { if (o !== d) o.open = false; });
+    }));
     $('wsClose').onclick = () => { try { sessionStorage.setItem(SEEN, '1'); } catch { /* yok */ } $('wsDialog').close(); };
     $('wsEmoji').oninput = () => { draft.emoji = $('wsEmoji').value.trim(); showDraft(); };
     $('wsFile').onchange = async () => {
@@ -4122,7 +4128,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 46; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 47; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

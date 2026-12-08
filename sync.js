@@ -1886,6 +1886,11 @@ const Sync = (() => {
         button('btn accent', 'Onayla', () => decide(t, p, true)), button('btn', 'Reddet', () => decide(t, p, false))))),
     );
 
+    const count = $('invites').children.length;
+    $('bellCount').textContent = count > 9 ? '9+' : String(count);
+    $('bellCount').hidden = !count;
+    $('bellEmpty').hidden = count > 0;
+    $('bellBtn').setAttribute('aria-label', count ? `Bildirimler (${count})` : 'Bildirimler');
     $('teamNote').hidden = ready;
     $('btnTeamCreate').disabled = busy || !ready;
     // Yazılan üye kodu ve imleç yeniden çizimde kaybolmasın
