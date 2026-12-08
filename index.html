@@ -307,6 +307,7 @@
     <div class="dlg-body">
       <div id="songMenuLists"></div>
       <button type="button" id="btnCardNewList" class="btn" data-icon="plus">Yeni Liste</button>
+      <button type="button" id="btnCardTake" class="btn" data-icon="plus">Şarkıyı al</button>
       <button type="button" id="btnCardEdit" class="btn" data-icon="edit">Düzenle</button>
       <button type="button" id="btnCardDelete" class="btn danger">Sil</button>
     </div>
@@ -491,7 +492,7 @@
       <p class="hint" id="wsHint">Çalışmak istediğin alanı seç</p>
       <div id="wsGrid" class="ws-grid"></div>
       <button type="button" class="btn" id="wsPull">Başka gruptan şarkı al</button>
-      <button type="button" class="btn" id="wsClose">Kapat</button>
+      <button type="button" class="btn" id="wsClose">Devam</button>
     </div>
   </dialog>
   <dialog id="pullDialog">
@@ -505,6 +506,13 @@
       <p class="hint" id="pullNote"></p>
       <div class="row"><button type="button" class="btn" id="pullCancel">Vazgeç</button><button type="button" class="btn primary" id="pullGo">Al</button></div>
     </form>
+  </dialog>
+  <dialog id="takeDialog" class="ws-dialog">
+    <div class="ws-wrap">
+      <h2 id="takeTitle"></h2>
+      <div id="takeGrid" class="ws-grid"></div>
+      <button type="button" class="btn" id="takeClose">Vazgeç</button>
+    </div>
   </dialog>
   <dialog id="wsEdit">
     <form method="dialog" class="ws-edit">

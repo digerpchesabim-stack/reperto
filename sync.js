@@ -1067,15 +1067,49 @@ const Sync = (() => {
     const songs = Store.list(name);
     if (!songs.length) { toast('Boş liste önerilemez'); return; }
     if (!confirm(`"${name}" listesi (${songs.length} şarkı) grup kurucusuna önerilsin mi?`)) return;
+    sendProposal(t, name, songs, true);
+  };
+
+  const sendProposal = (t, name, songs, mine = false) => {
     action(async () => {
       const server = await register();
       const sealed = await seal({ name, songs: songs.map((s) => ({ ...bare(s), categories: [] })) }, await importGroupKey(t.key));
       if (sealed.ciphertext.length > MAX_PROPOSAL) { toast('Liste öneri için çok büyük'); return; }
-      await server.set(path(t, `/proposals/${server.uid}_${(await docId(name)).slice(0, 16)}`), { ...sealed, epoch: t.epoch });
-      t.own = [...new Set([...t.own, ...songs.map((s) => s.id)])];
+      await server.set(path(t, `/proposals/${server.uid}_${(await docId(`${name}${Date.now()}`)).slice(0, 16)}`), { ...sealed, epoch: t.epoch });
+      if (mine) t.own = [...new Set([...t.own, ...songs.map((s) => s.id)])];
       persist();
-      toast('Öneri gönderildi; grup kurucusunun onayı bekleniyor');
+      toast('Lütfen grup liderinin onayını bekleyin');
     });
+  };
+
+  /* Alınan şarkıları hedefe koyar: yetki varsa hemen, yoksa hedef grubun kurucusuna önerir */
+  const deliver = (songs, listName, ws) => {
+    const tg = ws ? teams().find((t) => t.id === ws) : null;
+    if (ws && !tg) { toast('Grup bulunamadı'); return; }
+    const inGroup = tg && !isOwner(tg) ? (tg.state?.categories || []).find((c) => c.toLowerCase() === listName.toLowerCase()) : '';
+    const direct = !tg || isOwner(tg) || Boolean(tg.edit && inGroup);
+    if (!direct) {
+      const fresh = songs.map((s) => ({ ...s, id: Util.uid(), src: s.src || s.id, categories: [] }));
+      sendProposal(tg, listName, fresh);
+      return;
+    }
+    const plan = Store.planCopy(songs, inGroup || listName, ws);
+    if (!plan.added.length && !plan.updated.length) { toast('Şarkılar zaten güncel'); return; }
+    if (plan.updated.length && !confirm(`${plan.updated.length} şarkı güncellenecek (kopyadaki elle değişiklikler üzerine yazılır), ${plan.added.length} yeni eklenecek. Devam edilsin mi?`)) return;
+    const name = Store.applyCopy(plan);
+    if (!name) return;
+    if (tg && isOwner(tg) && !tg.all && !tg.lists.includes(name)) { tg.lists = [...tg.lists, name]; persist(); }
+    if (tg) schedule(tg, 300);
+    Library.render();
+    const total = plan.added.length + plan.updated.length;
+    toast(tg ? `${total} şarkı "${tg.name}" grubunun "${name}" listesine eklendi` : `${total} şarkı kişisel profiline eklendi: ${name}`);
+  };
+
+  // Seçili alandaki şarkıları başka alana alır; başka grubun şarkısı ise o grubun kurucusu onaylar
+  const take = (ids, listName, ws) => {
+    const src = Store.ws ? teams().find((t) => t.id === Store.ws) : null;
+    if (src && !isOwner(src)) { requestPull(src, ids, { ws, list: listName }, `${ids.length} şarkı`); return; }
+    deliver(ids.map((id) => Store.get(id)).filter(Boolean).map(bare), listName, ws);
   };
 
   const decidePull = (t, proposal, approve) => {
@@ -1103,11 +1137,9 @@ const Sync = (() => {
       const want = data && t.pulls?.[data.reqId];
       if (want) {
         const songs = (data.songIds || []).map((id) => Store.get(id)).filter(Boolean).map(bare);
-        const n = Store.copyInto(songs, want.list, want.ws);
         delete t.pulls[data.reqId];
         persist();
-        Library.render();
-        toast(`${n} şarkı alındı: ${want.list}`);
+        deliver(songs, want.list, want.ws);
       }
       const server = await register();
       await optional(server.remove(path(t, `/grants/${doc.id}`)));
@@ -1122,7 +1154,7 @@ const Sync = (() => {
       await server.set(path(t, `/proposals/${id}`), { ...sealed, epoch: t.epoch });
       t.pulls = { ...(t.pulls || {}), [id]: target };
       persist();
-      toast('İstek gönderildi; grup kurucusunun onayı bekleniyor');
+      toast('Lütfen grup liderinin onayını bekleyin');
     });
   };
 
@@ -1167,11 +1199,8 @@ const Sync = (() => {
       if (!ids.length) { toast('Şarkı seçilmedi'); return; }
       if (!list) { toast('Liste adı yaz'); return; }
       if (ws === t.id) { toast('Kaynak ve hedef aynı'); return; }
-      if (isOwner(t)) {
-        const n = Store.copyInto(ids.map((id) => Store.get(id)).filter(Boolean).map(bare), list, ws);
-        Library.render();
-        toast(`${n} şarkı alındı: ${list}`);
-      } else requestPull(t, ids, { ws, list }, `${ids.length} şarkı`);
+      if (isOwner(t)) deliver(ids.map((id) => Store.get(id)).filter(Boolean).map(bare), list, ws);
+      else requestPull(t, ids, { ws, list }, `${ids.length} şarkı`);
       $('pullDialog').close();
     };
     fill();
@@ -1980,7 +2009,7 @@ const Sync = (() => {
   // Başka birinin kurduğu gruptan gelen şarkı mı? (ton kilidini yalnızca kurucu değiştirir)
   const isMemberCopy = (id) => teams().some((t) => !isOwner(t) && t.state?.songIds?.includes(id));
 
-  return { init, openPull, groups: () => teams().map((t) => ({ id: t.id, name: t.name, owner: isOwner(t) })), get ready() { return ready; }, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
+  return { init, openPull, take, groups: () => teams().map((t) => ({ id: t.id, name: t.name, owner: isOwner(t) })), get ready() { return ready; }, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
 })();
 
 Sync.init();

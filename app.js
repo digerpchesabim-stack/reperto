@@ -998,6 +998,7 @@ const Store = (() => {
     lyrics: typeof s.lyrics === 'string' ? s.lyrics.slice(0, MAX_LYRICS) : '',
     images: unique(Array.isArray(s.images) ? s.images : []),
     scrollSpeed: Number(s.scrollSpeed) === 0.5 ? 0.5 : int(s.scrollSpeed, 1, 10, 3),
+    src: str(s.src, 64), // alınan şarkıda kaynağın kimliği (yeniden alınca güncellemek için)
     updatedAt: Number(s.updatedAt) || 0,
   });
 
@@ -1231,7 +1232,8 @@ const Store = (() => {
     return unique2;
   };
 
-  const removeCategory = (name) => {
+  const removeCategory = (name, withSongs = false) => {
+    const only = withSongs ? data.songs.filter((s) => s.categories.length === 1 && s.categories[0] === name).map((s) => s.id) : [];
     if (!Trash.add({ type: 'list', name, ids: list(name).map((s) => s.id) })
       && !confirm('Silinenler kutusuna yazılamadı (depolama dolu). Liste kalıcı olarak silinsin mi?')) return;
     data.categories = data.categories.filter((c) => c !== name);
@@ -1242,6 +1244,13 @@ const Store = (() => {
     });
     delete data.orders[name];
     delete data.wsOf[name];
+    if (only.length) {
+      only.forEach((id) => {
+        const song = get(id);
+        if (song) Trash.add({ type: 'song', name: song.title, song });
+      });
+      data.songs = data.songs.filter((s) => !only.includes(s.id));
+    }
     save();
   };
 
@@ -1361,22 +1370,38 @@ const Store = (() => {
     return save();
   };
 
-  // Alınan şarkılar bağımsız kopyadır (yeni kimlik); sonradan yapılan düzenleme iki yana yansımaz
-  const copyInto = (songs, listName, ws) => {
-    const name = addCategory(listName, ws);
-    if (!name) return 0;
+  // Alınan şarkılar bağımsız kopyadır (yeni kimlik). Aynı kaynaktan tekrar alınırsa kopya güncellenir
+  const TAKE_FIELDS = ['title', 'artist', 'key', 'startKey', 'keyLock', 'origin', 'referenceUrl', 'rhythm', 'pattern', 'bpm', 'capo', 'duration', 'notes', 'lyrics'];
+  const sameContent = (a, b) => JSON.stringify(TAKE_FIELDS.map((f) => a[f] ?? '')) === JSON.stringify(TAKE_FIELDS.map((f) => b[f] ?? ''));
+  const planCopy = (songs, listName, ws) => {
+    const clean = str(listName, 40);
+    const existing = data.categories.find((c) => fold(c) === fold(clean) && wsOfList(c) === ws);
+    const have = existing ? data.songs.filter((s) => s.categories.includes(existing)) : [];
     const key = (s) => `${fold(s.title)}|${fold(s.artist)}`;
-    const have = new Set(data.songs.filter((s) => s.categories.includes(name)).map(key));
-    let added = 0;
+    const plan = { name: clean, ws, added: [], updated: [] };
     songs.forEach((song) => {
-      if (have.has(key(song))) return;
-      data.songs.push(normalize({ ...song, id: uid(), categories: [name], playHistory: [], updatedAt: Date.now() }));
-      have.add(key(song));
-      added++;
+      const src = song.src || song.id;
+      const mine = have.find((m) => m.src === src) || have.find((m) => !m.src && key(m) === key(song));
+      if (!mine) plan.added.push({ ...song, src });
+      else if (!sameContent(mine, song)) plan.updated.push({ id: mine.id, song: { ...song, src } });
+    });
+    return plan;
+  };
+  const applyCopy = (plan) => {
+    const name = addCategory(plan.name, plan.ws);
+    if (!name) return '';
+    plan.added.forEach((song) => data.songs.push(normalize({ ...song, id: uid(), categories: [name], playHistory: [], images: [], updatedAt: Date.now() })));
+    plan.updated.forEach(({ id, song }) => {
+      const i = data.songs.findIndex((s) => s.id === id);
+      if (i < 0) return;
+      const old = data.songs[i];
+      const next = { ...old, src: song.src, updatedAt: Date.now() };
+      TAKE_FIELDS.forEach((f) => { next[f] = song[f]; });
+      data.songs[i] = normalize(next);
     });
     syncOrders();
     save();
-    return added;
+    return name;
   };
 
   const replace = (incoming) => {
@@ -1385,7 +1410,7 @@ const Store = (() => {
   };
 
   return {
-    onChange: null, syncTeamLibrary, restore, adopt, copyInto,
+    onChange: null, syncTeamLibrary, restore, adopt, planCopy, applyCopy,
     KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get lists() { return data.categories.filter((c) => inWs(c)); },
@@ -1459,7 +1484,8 @@ const Library = (() => {
       pick.type = 'button';
       pick.append(el('span', 'lr-name', label), el('span', 'lr-count', `${countOf(name)} şarkı`));
       pick.setAttribute('aria-pressed', String(category === name));
-      pick.onclick = () => choose(name);
+      pick.onclick = () => { if (listHeld) { listHeld = false; return; } choose(name); };
+      if (name) longPress(pick, name, (n) => { listHeld = true; Take.open({ ids: Store.list(n).map((x) => x.id), list: n, label: `"${n}" listesi` }); });
       item.append(pick);
       if (name) {
         const del = el('button', 'list-row-del');
@@ -1467,8 +1493,9 @@ const Library = (() => {
         del.append(UI.icon('close'));
         del.setAttribute('aria-label', `${name} listesini sil`);
         del.onclick = () => {
-          if (!confirm(`"${name}" listesi silinsin mi? Şarkılar silinmez.`)) return;
-          Store.removeCategory(name);
+          const only = Store.snapshot.songs.filter((x) => x.categories.length === 1 && x.categories[0] === name).length;
+          if (!confirm(`"${name}" listesi ve içindeki ${only} şarkı silinecek (başka listede de olan şarkılar kalır; silinenler 30 gün kutuda durur). Emin misin?`)) return;
+          Store.removeCategory(name, true);
           if (category === name) category = '';
           render();
           renderListDialog();
@@ -1498,6 +1525,7 @@ const Library = (() => {
   };
 
   /* ---- Şarkı menüsü: uzun basma ---- */
+  let listHeld = false;
   let menuId = null;
   let held = false; // uzun basmadan sonraki tıklama şarkıyı açmasın
 
@@ -1530,13 +1558,13 @@ const Library = (() => {
     $('cardDialog').showModal();
   };
 
-  const longPress = (btn, id) => {
+  const longPress = (btn, id, action = openMenu) => {
     let timer = 0;
     let x = 0;
     let y = 0;
     const cancel = () => clearTimeout(timer);
     // Sahne modunda uzun basma yok sayılır; dokunuş şarkıyı açar
-    const fire = () => { cancel(); if (Store.settings.live) return; held = true; openMenu(id); };
+    const fire = () => { cancel(); if (Store.settings.live) return; held = true; action(id); };
     btn.addEventListener('pointerdown', (e) => {
       cancel();
       held = false;
@@ -1561,6 +1589,12 @@ const Library = (() => {
       Store.upsert({ ...song, categories: [...song.categories.filter((c) => c !== name), name] });
       renderMenuLists();
       render();
+    };
+    $('btnCardTake').onclick = () => {
+      const song = Store.get(menuId);
+      if (!song) { dialog.close(); return; }
+      dialog.close();
+      Take.open({ ids: [song.id], list: category || song.categories.find((c) => Store.lists.includes(c)) || '', label: `"${song.title}"` });
     };
     $('btnCardEdit').onclick = () => { dialog.close(); if (Store.get(menuId)) Editor.open(menuId); };
     $('btnCardDelete').onclick = () => {
@@ -1704,6 +1738,59 @@ const Library = (() => {
     renderList();
   };
 
+  /* Sağa kaydır: düzenle (yeşil). Sola kaydır: sil (sarı); önce sorulur */
+  const removeFlow = (song) => {
+    if (SongLock.refuse(song.id)) return;
+    if (category) {
+      if (!confirm(`"${song.title}" şarkısı "${category}" listesinden silinecek. Emin misin?`)) return;
+      const current = Store.get(song.id);
+      if (!current) return;
+      Store.upsert({ ...current, categories: current.categories.filter((c) => c !== category) });
+      render();
+      toast('Listeden çıkarıldı');
+      return;
+    }
+    if (!confirm(`"${song.title}" şarkısı silinecek. Emin misin?`)) return;
+    if (!Store.remove(song.id)) return;
+    Store.pruneImages();
+    render();
+    toast('Silindi');
+  };
+  const swipe = (li, btn, song) => {
+    let sx = 0;
+    let sy = 0;
+    let dx = 0;
+    let on = false;
+    const reset = () => {
+      on = false;
+      btn.style.transition = '';
+      btn.style.transform = '';
+      delete li.dataset.swipe;
+    };
+    btn.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; dx = 0; on = false; });
+    btn.addEventListener('pointermove', (e) => {
+      if (!e.buttons || Store.settings.live || reordering) return;
+      dx = e.clientX - sx;
+      if (!on && Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(e.clientY - sy) * 1.6) {
+        on = true;
+        held = true;
+        try { btn.setPointerCapture(e.pointerId); } catch { /* yok */ }
+      }
+      if (!on) return;
+      btn.style.transition = 'none';
+      btn.style.transform = `translateX(${Math.max(-130, Math.min(130, dx))}px)`;
+      li.dataset.swipe = dx > 0 ? 'edit' : 'del';
+    });
+    const end = () => {
+      if (!on) return;
+      const gone = dx;
+      reset();
+      if (gone > 90) { if (Store.get(song.id)) Editor.open(song.id); } else if (gone < -90) removeFlow(song);
+    };
+    btn.addEventListener('pointerup', end);
+    btn.addEventListener('pointercancel', () => { if (on) reset(); });
+  };
+
   const card = (song, snippet, number) => {
     const li = el('li', 'song-item');
     li.dataset.id = song.id;
@@ -1741,6 +1828,7 @@ const Library = (() => {
       Stage.open(song.id);
     };
     longPress(btn, song.id);
+    swipe(li, btn, song);
     if (!Store.settings.live) btn.setAttribute('aria-description', 'Seçenekler için basılı tut');
     li.append(btn);
     if (song.referenceUrl) {
@@ -3895,7 +3983,7 @@ const Workspace = (() => {
   const open = () => {
     if (!items().some((i) => i.id === Store.ws)) Store.setWs('');
     renderGrid();
-    if (!$('wsDialog').open) $('wsDialog').showModal();
+    if (!$('wsDialog').open) { $('wsDialog').showModal(); document.activeElement?.blur?.(); }
   };
 
   // Açılışta: grubu olan kişi bir kez alanını seçer
@@ -3928,7 +4016,37 @@ const Workspace = (() => {
     };
     renderButton();
   };
-  return { init, start, open, renderButton, nameOf, items };
+  return { init, start, open, renderButton, nameOf, items, paint };
+})();
+
+/* ================= Şarkı / liste alma (başka profile ya da gruba) ================= */
+const Take = (() => {
+  const { $, el, toast } = Util;
+  let job = null;
+  const open = (spec) => {
+    if (Store.settings.live) return;
+    if (!spec.ids.length) { toast('Alınacak şarkı yok'); return; }
+    job = spec;
+    $('takeTitle').textContent = `${spec.label} nereye alınsın?`;
+    $('takeGrid').replaceChildren(...Workspace.items().filter((i) => i.id !== Store.ws).map((i) => {
+      const b = el('button', 'ws-item');
+      b.type = 'button';
+      const av = el('span', 'ws-av');
+      Workspace.paint(av, i.id, i.name);
+      b.append(av, el('span', 'ws-name', i.name));
+      b.onclick = () => choose(i);
+      return b;
+    }));
+    $('takeDialog').showModal();
+  };
+  const choose = (target) => {
+    const name = (prompt(`"${target.name}" içinde hangi listeye eklensin? (yeni ya da var olan ad)`, job.list || 'Alınanlar') || '').trim();
+    if (!name) return;
+    $('takeDialog').close();
+    Sync.take(job.ids, name, target.id);
+  };
+  const init = () => { $('takeClose').onclick = () => $('takeDialog').close(); };
+  return { init, open };
 })();
 
 /* ================= Başlat ================= */
@@ -3941,6 +4059,7 @@ Stage.init();
 Transfer.init();
 BulkPicker.init();
 Workspace.init();
+Take.init();
 TrashBox.init();
 Library.render();
 // tools.js bu dosyadan sonra yüklenir
@@ -4003,7 +4122,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 45; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 46; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
