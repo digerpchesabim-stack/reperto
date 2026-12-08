@@ -1292,12 +1292,15 @@ const Sync = (() => {
       await push(t);
       if (!t.secured || !t.recordMark) throw new Error(`"${t.name}" için kurtarma kaydı yazılamadı; güvenlik kurallarını güncelle`);
     }
-    return recoveryContent();
+    return recoveryContent(true);
   };
-  const recoveryContent = () => ({
+  const WSMETA = 'repertone_wsmeta';
+  const recoveryContent = (full = false) => ({
     app: 'repertone-recovery', version: 1,
     me: { name: me.name, code: me.code, pub: me.pub, priv: me.priv, secret: me.secret },
     teams: teams().map((t) => ({ id: t.id, role: t.role, name: t.name, ownerPub: t.ownerPub || me.pub })),
+    // Kişisel alan ve bütün gruplar: şarkılar, listeler ve profil görselleri de gider
+    ...(full ? { library: Store.exportAll(), wsMeta: (() => { try { return JSON.parse(localStorage.getItem(WSMETA)) || {}; } catch { return {}; } })() } : {}),
   });
 
   const saveRecovery = () => {
@@ -1372,9 +1375,21 @@ const Sync = (() => {
         persist();
       } catch { failed.push(String(entry.name).slice(0, 40)); }
     }
+    // Kişisel alan ve grup şarkıları, listeleri, profil görselleri
+    if (data.library && Array.isArray(data.library.songs)) {
+      try { Store.merge(Store.parseData(data.library), true); } catch { failed.push('kişisel şarkılar'); }
+    }
+    if (data.wsMeta && typeof data.wsMeta === 'object') {
+      try {
+        const have = JSON.parse(localStorage.getItem(WSMETA)) || {};
+        Object.keys(data.wsMeta).slice(0, 30).forEach((k) => { if (!have[k]) have[k] = data.wsMeta[k]; });
+        localStorage.setItem(WSMETA, JSON.stringify(have));
+      } catch { /* görseller alınamadı */ }
+    }
     Library.render();
+    Workspace.renderButton?.();
     start();
-    toast(failed.length ? `Geri getirilemeyen grup: ${failed.join(', ')}` : 'Kimlik ve gruplar geri getirildi');
+    toast(failed.length ? `Geri getirilemeyen: ${failed.join(', ')}` : 'Kimlik, gruplar ve şarkılar geri getirildi');
     return true;
   };
 
@@ -1409,10 +1424,14 @@ const Sync = (() => {
     return { salt: ACCT_SALT, iter: KDF_ITER, wrapIv: toBase64(iv), wrap: toBase64(wrap) };
   };
   const teamsMark = () => JSON.stringify(recoveryContent().teams);
-  const vaultDoc = async (acct) => ({
-    code: me.code, salt: acct.salt, iter: acct.iter, wrapIv: acct.wrapIv, wrap: acct.wrap,
-    ...(await seal(recoveryContent(), await aesKey(fromBase64(acct.dk)))),
-  });
+  const vaultDoc = async (acct) => {
+    const key = await aesKey(fromBase64(acct.dk));
+    const head = { code: me.code, salt: acct.salt, iter: acct.iter, wrapIv: acct.wrapIv, wrap: acct.wrap };
+    let sealed = await seal(recoveryContent(true), key);
+    if (sealed.ciphertext.length > 190000) sealed = await seal(recoveryContent(), key); // çok büyükse yalnızca kimlik ve gruplar
+    return { ...head, ...sealed };
+  };
+  const libMark = () => { const { songs } = Store.snapshot; return `${songs.length}.${songs.reduce((m, x) => Math.max(m, x.updatedAt), 0)}.${Store.categories.length}`; };
   const readVault = async (server, h) => {
     try { return await server.get(`vaults/${h}`); } catch (error) {
       if (denied(error)) throw soft(RULES_MSG);
@@ -1517,21 +1536,23 @@ const Sync = (() => {
 
   // Gruplar değişince kasadaki grup listesi de güncellenir
   let vaultTimer = 0;
-  var vaultSoon = () => {
+  const flushVault = async () => {
+    const acct = me?.account;
+    if (!acct || !navigator.onLine || owned().some((t) => !t.secured || !t.recordMark)) return;
+    const mark = teamsMark() + libMark();
+    if (acct.mark === mark) return;
+    try {
+      const server = await connectFirebase();
+      await server.set(`vaults/${acct.h}`, await vaultDoc(acct));
+      acct.mark = mark;
+      saveMe();
+    } catch { /* sonraki değişiklikte yeniden denenir */ }
+  };
+  // Gruplar değişince hızlı, şarkılar değişince daha seyrek
+  var vaultSoon = (delay = 4000) => {
     if (!me?.account || me.displaced) return;
     clearTimeout(vaultTimer);
-    vaultTimer = setTimeout(async () => {
-      const acct = me?.account;
-      if (!acct || !navigator.onLine || owned().some((t) => !t.secured || !t.recordMark)) return;
-      const mark = teamsMark();
-      if (acct.mark === mark) return;
-      try {
-        const server = await connectFirebase();
-        await server.set(`vaults/${acct.h}`, await vaultDoc(acct));
-        acct.mark = mark;
-        saveMe();
-      } catch { /* sonraki değişiklikte yeniden denenir */ }
-    }, 4000);
+    vaultTimer = setTimeout(flushVault, delay);
   };
 
   /* Kare kodla aktarım: 8 karakterlik kod şifreyi ve belge adını türetir; belge 10 dakika sonra silinir */
@@ -1994,7 +2015,7 @@ const Sync = (() => {
       exact: (name) => teams().find((t) => (isOwner(t) ? !t.all && t.lists.includes(name) : t.state?.categories?.includes(name)))?.id,
       fallback: (name) => teams().find((t) => isOwner(t) && t.all)?.id,
     });
-    Store.onChange = () => teams().forEach((t) => { if (isOwner(t) || t.edit) schedule(t); });
+    Store.onChange = () => { vaultSoon(30000); teams().forEach((t) => { if (isOwner(t) || t.edit) schedule(t); }); };
     window.addEventListener('online', start);
     window.addEventListener('hashchange', readLink);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) start(); });

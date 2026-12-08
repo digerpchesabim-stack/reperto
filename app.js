@@ -1286,6 +1286,7 @@ const Store = (() => {
       }
     });
     data.categories = unique([...data.categories, ...incoming.categories]);
+    Object.keys(incoming.wsOf || {}).forEach((n) => { if (data.wsOf[n] === undefined) data.wsOf[n] = incoming.wsOf[n]; });
     mineBefore.forEach((before, name) => {
       const theirs = incoming.orders[name].map((id) => ids.get(id)).filter(Boolean);
       data.orders[name] = [...new Set([...(data.orders[name] || before), ...theirs])];
@@ -1423,13 +1424,19 @@ const Store = (() => {
     return [...drop];
   };
 
+  // Başka cihaza aktarım: bütün şarkılar, listeler ve alan atamaları (görseller dışında)
+  const exportAll = () => ({
+    songs: data.songs.map(({ images, ...song }) => song),
+    categories: data.categories, orders: data.orders, wsOf: data.wsOf,
+  });
+
   const replace = (incoming) => {
     data = { ...incoming, settings: data.settings };
     save();
   };
 
   return {
-    onChange: null, syncTeamLibrary, restore, adopt, planCopy, applyCopy, findDuplicates,
+    onChange: null, syncTeamLibrary, restore, adopt, planCopy, applyCopy, findDuplicates, exportAll,
     KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get lists() { return data.categories.filter((c) => inWs(c)); },
@@ -4173,7 +4180,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 49; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 50; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
