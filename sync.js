@@ -58,7 +58,7 @@ const Sync = (() => {
   const isOwner = (t) => t.role === 'owner';
   const owned = () => teams().filter(isOwner);
   const persist = () => {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch { toast('Grup bilgisi kaydedilemedi'); return false; }
+    try { localStorage.setItem(KEY, JSON.stringify(state)); vaultSoon?.(); return true; } catch { toast('Grup bilgisi kaydedilemedi'); return false; }
   };
   const saveMe = () => {
     try { localStorage.setItem(ME, JSON.stringify(me)); return true; } catch { toast('Ad ve kod kaydedilemedi'); return false; }
@@ -212,6 +212,13 @@ const Sync = (() => {
       const markOf = (who) => `${server.uid}|${who.code}|${who.name}`;
       if (me.registered !== markOf(me)) {
         const found = await server.get(`users/${me.code}`);
+        if (found && found.uid !== server.uid && me.account) {
+          // Hesap başka cihazda açıldı: kimlik yenilenmez, kullanıcı tekrar giriş yapar
+          me.displaced = true;
+          saveMe();
+          renderUI();
+          throw soft('Hesabın başka cihazda açıldı; burada kullanmak için tekrar giriş yap');
+        }
         if (found && found.uid !== server.uid) {
           // Oturum sıfırlanmış ya da kimlik başka cihaza taşınmış: eski kod artık bu telefonun değil
           me = await createIdentity(me.name);
@@ -322,7 +329,10 @@ const Sync = (() => {
     showPending();
   };
 
+  const soft = (text) => Object.assign(new Error(text), { soft: true });
+  const RULES_MSG = 'Bu özellik için güvenlik kurallarını güncellemek gerekiyor';
   const explain = (error) => {
+    if (error?.soft) return error.message;
     if (!navigator.onLine) return 'İnternet yok';
     if (error?.message === 'too-big') return 'Paylaşılan içerik çok büyük';
     if (denied(error)) return 'Sunucu izin vermedi (güvenlik kurallarını kontrol et)';
@@ -1133,19 +1143,25 @@ const Sync = (() => {
   };
 
   /* ---- Kurtarma ---- */
+  // Kimlik ve grup listesi; kurtarma dosyası, hesap kasası ve kare kodla aktarım aynı içeriği taşır
+  const buildRecovery = async () => {
+    await secure();
+    for (const t of owned()) {
+      await push(t);
+      if (!t.secured || !t.recordMark) throw new Error(`"${t.name}" için kurtarma kaydı yazılamadı; güvenlik kurallarını güncelle`);
+    }
+    return recoveryContent();
+  };
+  const recoveryContent = () => ({
+    app: 'repertone-recovery', version: 1,
+    me: { name: me.name, code: me.code, pub: me.pub, priv: me.priv, secret: me.secret },
+    teams: teams().map((t) => ({ id: t.id, role: t.role, name: t.name, ownerPub: t.ownerPub || me.pub })),
+  });
+
   const saveRecovery = () => {
     if (!me) { toast('Önce adını kaydet'); return; }
     action(async () => {
-      await secure();
-      for (const t of owned()) {
-        await push(t);
-        if (!t.secured || !t.recordMark) { toast(`"${t.name}" için kurtarma kaydı yazılamadı; güvenlik kurallarını güncelle`); return; }
-      }
-      const file = {
-        app: 'repertone-recovery', version: 1,
-        me: { name: me.name, code: me.code, pub: me.pub, priv: me.priv, secret: me.secret },
-        teams: teams().map((t) => ({ id: t.id, role: t.role, name: t.name, ownerPub: t.ownerPub || me.pub })),
-      };
+      const file = await buildRecovery();
       const url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
       const link = el('a');
       link.href = url;
@@ -1176,46 +1192,342 @@ const Sync = (() => {
     return t;
   };
 
+  const validRecovery = async (data) => {
+    try {
+      return data.app === 'repertone-recovery' && Boolean(data.me.secret) && await codeOf(data.me.pub) === data.me.code;
+    } catch { return false; }
+  };
+
+  // Kimliği ve grupları bu cihaza alır (dosya, hesap ya da kare kod; hepsi aynı yoldan)
+  const applyRecovery = async (data, { account = null, ask = true } = {}) => {
+    if (!await validRecovery(data)) { toast('Geçerli bir kurtarma verisi değil'); return false; }
+    // Yarım kalan kurtarma aynı veriyle yeniden denenebilir
+    if (teams().length && me?.code !== data.me.code) { toast('Bu cihazda başka kimliğin grupları var; önce onlardan ayrıl'); return false; }
+    if (Store.settings.live) { toast('Önce Prova moduna dön'); return false; }
+    if (ask && !confirm(`${data.me.name} (${pretty(data.me.code)}) kimliği bu cihaza alınsın mı? Eski cihaz gruplardan düşer.`)) return false;
+    const server = await connectFirebase();
+    const { name, code, pub, priv, secret } = data.me;
+    await server.set(`users/${code}/claims/${server.uid}`, { secret });
+    await server.set(`users/${code}`, { uid: server.uid, name, pub });
+    await optional(server.remove(`users/${code}/claims/${server.uid}`));
+    me = { name, code, pub, priv, secret, registered: `${server.uid}|${code}|${name}`, secured: `${server.uid}|${code}` };
+    if (account) me.account = account;
+    saveMe();
+    unwatchInvites?.();
+    unwatchInvites = null;
+    const failed = [];
+    for (const entry of (Array.isArray(data.teams) ? data.teams : []).slice(0, MAX_TEAMS)) {
+      if (!/^[0-9a-f]{32}$/.test(entry.id) || joined(entry.id)) continue;
+      try {
+        const t = entry.role === 'owner' ? await restoreOwned(server, entry)
+          : upgrade({ id: entry.id, role: 'member', name: String(entry.name).slice(0, 40), ownerPub: entry.ownerPub, key: '', epoch: 0, waiting: true });
+        state.teams.push(t);
+        persist();
+      } catch { failed.push(String(entry.name).slice(0, 40)); }
+    }
+    Library.render();
+    start();
+    toast(failed.length ? `Geri getirilemeyen grup: ${failed.join(', ')}` : 'Kimlik ve gruplar geri getirildi');
+    return true;
+  };
+
   const loadRecovery = async (file) => {
     let data;
-    try {
-      data = JSON.parse(await file.text());
-      if (data.app !== 'repertone-recovery' || !data.me.secret || await codeOf(data.me.pub) !== data.me.code) throw new Error('geçersiz');
-    } catch { toast('Geçerli bir kurtarma dosyası değil'); return; }
-    // Yarım kalan kurtarma aynı dosyayla yeniden denenebilir
+    try { data = JSON.parse(await file.text()); } catch { toast('Geçerli bir kurtarma dosyası değil'); return; }
+    if (!await validRecovery(data)) { toast('Geçerli bir kurtarma dosyası değil'); return; }
     if (teams().length && me?.code !== data.me.code) { toast('Bu cihazda başka kimliğin grupları var; önce onlardan ayrıl'); return; }
     if (Store.settings.live) { toast('Önce Prova moduna dön'); return; }
-    if (!confirm(`${data.me.name} (${pretty(data.me.code)}) kimliği bu cihaza alınsın mı? Eski cihaz gruplardan düşer.`)) return;
-    action(async () => {
-      const server = await connectFirebase();
-      const { name, code, pub, priv, secret } = data.me;
-      await server.set(`users/${code}/claims/${server.uid}`, { secret });
-      await server.set(`users/${code}`, { uid: server.uid, name, pub });
-      await optional(server.remove(`users/${code}/claims/${server.uid}`));
-      me = { name, code, pub, priv, secret, registered: `${server.uid}|${code}|${name}`, secured: `${server.uid}|${code}` };
-      saveMe();
-      unwatchInvites?.();
-      unwatchInvites = null;
-      const failed = [];
-      for (const entry of (Array.isArray(data.teams) ? data.teams : []).slice(0, MAX_TEAMS)) {
-        if (!/^[0-9a-f]{32}$/.test(entry.id) || joined(entry.id)) continue;
+    action(() => applyRecovery(data));
+  };
+
+  /* ---- Hesap (kullanıcı adı + şifre) ve kare kodla aktarım ---- */
+  const KDF_ITER = 600000;
+  const normUser = (text) => String(text || '').trim().toLocaleLowerCase('tr')
+    .replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c');
+  const userHash = async (user) => hex(await crypto.subtle.digest('SHA-256', utf8.encode(`repertone:user:${user}`)));
+  const kdf = async (secret, salt, iterations, bits) => {
+    const base = await crypto.subtle.importKey('raw', utf8.encode(secret), 'PBKDF2', false, ['deriveBits']);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, base, bits));
+  };
+  const aesKey = (bytes) => crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  // Veri anahtarı şifreyle sarılır; şifre cihazda tutulmaz, kasa şifresiz güncellenebilir
+  const wrapData = async (password, dk, salt, iter) => {
+    const kek = await aesKey(await kdf(password, salt, iter, 256));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const wrap = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, kek, dk));
+    return { salt: toBase64(salt), iter, wrapIv: toBase64(iv), wrap: toBase64(wrap) };
+  };
+  const teamsMark = () => JSON.stringify(recoveryContent().teams);
+  const vaultDoc = async (acct) => ({
+    code: me.code, salt: acct.salt, iter: acct.iter, wrapIv: acct.wrapIv, wrap: acct.wrap,
+    ...(await seal(recoveryContent(), await aesKey(fromBase64(acct.dk)))),
+  });
+  const readVault = async (server, h) => {
+    try { return await server.get(`vaults/${h}`); } catch (error) {
+      if (denied(error)) throw soft(RULES_MSG);
+      throw error;
+    }
+  };
+
+  const createAccount = async (userText, password) => {
+    const user = normUser(userText);
+    if (!me) throw soft('Önce adını kaydet');
+    if (!/^[a-z0-9._-]{3,30}$/.test(user)) throw soft('Kullanıcı adı 3-30 karakter: harf, rakam, nokta, tire');
+    if (password.length < 8) throw soft('Şifre en az 8 karakter olsun');
+    await buildRecovery();
+    const server = await connectFirebase();
+    const h = await userHash(user);
+    if (await readVault(server, h)) throw soft('Bu kullanıcı adı alınmış');
+    const dk = crypto.getRandomValues(new Uint8Array(32));
+    const acct = { user, h, dk: toBase64(dk), ...(await wrapData(password, dk, crypto.getRandomValues(new Uint8Array(16)), KDF_ITER)) };
+    try { await server.set(`vaults/${h}`, await vaultDoc(acct)); } catch (error) {
+      if (denied(error)) throw soft(RULES_MSG);
+      throw error;
+    }
+    acct.mark = teamsMark();
+    me.account = acct;
+    delete me.displaced;
+    saveMe();
+  };
+
+  const login = async (userText, password) => {
+    const user = normUser(userText);
+    const wrong = soft('Kullanıcı adı ya da şifre yanlış');
+    if (!user || !password) throw soft('Kullanıcı adı ve şifreyi yaz');
+    const server = await connectFirebase();
+    const h = await userHash(user);
+    const doc = await readVault(server, h);
+    if (!doc || !Number.isInteger(doc.iter) || doc.iter > 2000000) throw wrong;
+    let dk;
+    let bundle;
+    try {
+      const kek = await aesKey(await kdf(password, fromBase64(doc.salt), doc.iter, 256));
+      dk = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(doc.wrapIv) }, kek, fromBase64(doc.wrap)));
+      bundle = await open(doc, await aesKey(dk));
+    } catch { throw wrong; }
+    const acct = { user, h, dk: toBase64(dk), salt: doc.salt, iter: doc.iter, wrapIv: doc.wrapIv, wrap: doc.wrap };
+    if (!await applyRecovery(bundle, { account: acct })) return false;
+    me.account.mark = teamsMark();
+    saveMe();
+    return true;
+  };
+
+  const changePassword = async (password) => {
+    const acct = me?.account;
+    if (!acct) throw soft('Önce giriş yap');
+    if (password.length < 8) throw soft('Şifre en az 8 karakter olsun');
+    const wrapped = await wrapData(password, fromBase64(acct.dk), crypto.getRandomValues(new Uint8Array(16)), KDF_ITER);
+    const next = { ...acct, ...wrapped };
+    const server = await connectFirebase();
+    await server.set(`vaults/${acct.h}`, await vaultDoc(next));
+    me.account = { ...next, mark: teamsMark() };
+    saveMe();
+  };
+
+  const signOut = () => {
+    if (!me?.account) return;
+    delete me.account;
+    delete me.displaced;
+    saveMe();
+    renderUI();
+    toast('Hesaptan çıkıldı; kimliğin bu cihazda duruyor');
+  };
+
+  // Gruplar değişince kasadaki grup listesi de güncellenir
+  let vaultTimer = 0;
+  var vaultSoon = () => {
+    if (!me?.account || me.displaced) return;
+    clearTimeout(vaultTimer);
+    vaultTimer = setTimeout(async () => {
+      const acct = me?.account;
+      if (!acct || !navigator.onLine || owned().some((t) => !t.secured || !t.recordMark)) return;
+      const mark = teamsMark();
+      if (acct.mark === mark) return;
+      try {
+        const server = await connectFirebase();
+        await server.set(`vaults/${acct.h}`, await vaultDoc(acct));
+        acct.mark = mark;
+        saveMe();
+      } catch { /* sonraki değişiklikte yeniden denenir */ }
+    }, 4000);
+  };
+
+  /* Kare kodla aktarım: 8 karakterlik kod şifreyi ve belge adını türetir; belge 10 dakika sonra silinir */
+  const cleanPin = (text) => String(text || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-8);
+  const pairKeys = async (pin) => {
+    const bits = await kdf(pin, utf8.encode('repertone:pair'), 200000, 512);
+    return { id: hex(bits.slice(0, 32)), key: await aesKey(bits.slice(32)) };
+  };
+  let pairing = null;
+  const stopPairing = () => {
+    if (!pairing) return;
+    clearTimeout(pairing.timer);
+    const { id } = pairing;
+    pairing = null;
+    connectFirebase().then((server) => server.remove(`pairings/${id}`)).catch(() => {});
+  };
+  const startPairing = async () => {
+    if (!me) throw soft('Önce adını kaydet');
+    const bundle = await buildRecovery();
+    const server = await connectFirebase();
+    const pin = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => ALPHABET[b % 32]).join('');
+    const { id, key } = await pairKeys(pin);
+    stopPairing();
+    try { await server.set(`pairings/${id}`, { ...(await seal(bundle, key)), epoch: 0 }); } catch (error) {
+      if (denied(error)) throw soft(RULES_MSG);
+      throw error;
+    }
+    pairing = { id, timer: setTimeout(stopPairing, 10 * 60 * 1000) };
+    return pin;
+  };
+  const receivePairing = async (text) => {
+    const pin = cleanPin(text);
+    if (pin.length !== 8) throw soft('Kod 8 karakter olmalı');
+    const server = await connectFirebase();
+    const { id, key } = await pairKeys(pin);
+    let doc;
+    try { doc = await server.get(`pairings/${id}`); } catch (error) {
+      if (denied(error)) throw soft(RULES_MSG);
+      throw error;
+    }
+    if (!doc) throw soft('Kod geçersiz ya da süresi doldu');
+    let bundle;
+    try { bundle = await open(doc, key); } catch { throw soft('Kod geçersiz'); }
+    if (!await applyRecovery(bundle)) return false;
+    await optional(server.remove(`pairings/${id}`));
+    return true;
+  };
+  const pairLink = (pin) => `${location.origin}${location.pathname}#pair=${pin}`;
+
+  /* ---- Hesap ve aktarım pencereleri ---- */
+  const wait = async (job, errorBox) => {
+    if (busy) return false;
+    if (!navigator.onLine) { errorBox.textContent = 'İnternet yok'; return false; }
+    busy = true;
+    errorBox.textContent = '';
+    renderUI();
+    try { return await job(); } catch (error) {
+      errorBox.textContent = explain(error);
+      return false;
+    } finally {
+      busy = false;
+      renderUI();
+    }
+  };
+
+  const openAccount = (mode) => {
+    const create = mode === 'create';
+    const change = mode === 'change';
+    const dialog = $('acctDialog');
+    dialog.dataset.mode = mode;
+    $('acctTitle').textContent = create ? 'Hesap oluştur' : change ? 'Şifreyi değiştir' : 'Giriş yap';
+    $('acctHint').textContent = create
+      ? 'Kullanıcı adı ve şifreyle başka cihazda giriş yaparsın; kodun ve gruplarının gelir. Şifreni unutursan sıfırlanamaz.'
+      : change ? 'Yeni şifren en az 8 karakter olsun.'
+        : 'Hesabını bu cihaza alırsın. Eski cihaz gruplardan düşer.';
+    $('acctUserRow').hidden = change;
+    $('acctPass2Row').hidden = !create && !change;
+    $('acctPassLabel').firstChild.textContent = change ? 'Yeni şifre' : 'Şifre';
+    $('acctPass').autocomplete = create || change ? 'new-password' : 'current-password';
+    $('btnAcctGo').textContent = create ? 'Hesap Oluştur' : change ? 'Şifreyi Kaydet' : 'Giriş Yap';
+    ['acctUser', 'acctPass', 'acctPass2'].forEach((id) => { $(id).value = ''; });
+    $('acctErr').textContent = '';
+    if (!dialog.open) dialog.showModal();
+  };
+
+  const submitAccount = async () => {
+    const dialog = $('acctDialog');
+    const mode = dialog.dataset.mode;
+    const pass = $('acctPass').value;
+    if (mode !== 'login' && pass !== $('acctPass2').value) { $('acctErr').textContent = 'Şifreler aynı değil'; return; }
+    const done = await wait(async () => {
+      if (mode === 'create') await createAccount($('acctUser').value, pass);
+      else if (mode === 'change') await changePassword(pass);
+      else return login($('acctUser').value, pass);
+      return true;
+    }, $('acctErr'));
+    if (!done) return;
+    dialog.close();
+    toast(mode === 'create' ? 'Hesap oluşturuldu' : mode === 'change' ? 'Şifre değişti' : 'Giriş yapıldı');
+  };
+
+  let scanning = 0;
+  const stopScan = () => {
+    scanning = 0;
+    const video = $('pairVideo');
+    video.srcObject?.getTracks().forEach((track) => track.stop());
+    video.srcObject = null;
+    video.hidden = true;
+  };
+  const scan = async () => {
+    const video = $('pairVideo');
+    try {
+      const detector = new BarcodeDetector({ formats: ['qr_code'] });
+      video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      video.hidden = false;
+      await video.play();
+      const mine = ++scanning;
+      const tick = async () => {
+        if (scanning !== mine) return;
         try {
-          const t = entry.role === 'owner' ? await restoreOwned(server, entry)
-            : upgrade({ id: entry.id, role: 'member', name: String(entry.name).slice(0, 40), ownerPub: entry.ownerPub, key: '', epoch: 0, waiting: true });
-          state.teams.push(t);
-          persist();
-        } catch { failed.push(String(entry.name).slice(0, 40)); }
-      }
-      Library.render();
-      start();
-      toast(failed.length ? `Geri getirilemeyen grup: ${failed.join(', ')}` : 'Kimlik ve gruplar geri getirildi');
-    });
+          const [hit] = await detector.detect(video);
+          const found = hit?.rawValue.match(/#pair=([A-Z2-9]{8})$/);
+          if (found) { stopScan(); $('pairPin').value = found[1]; $('btnPairGo').click(); return; }
+        } catch { /* sonraki kare */ }
+        setTimeout(tick, 300);
+      };
+      tick();
+    } catch { stopScan(); toast('Kamera açılamadı; kodu elle yaz'); }
+  };
+
+  const openPair = (mode, pin = '') => {
+    const send = mode === 'send';
+    $('pairTitle').textContent = send ? 'Başka cihaza aktar' : 'Kare kodla bu cihaza al';
+    $('pairSend').hidden = !send;
+    $('pairRecv').hidden = send;
+    $('pairErr').textContent = '';
+    $('pairPin').value = pin;
+    $('pairScan').hidden = send || typeof BarcodeDetector === 'undefined' || !navigator.mediaDevices;
+    $('pairDialog').dataset.mode = mode;
+    if (!$('pairDialog').open) $('pairDialog').showModal();
+    if (!send) return;
+    $('pairQr').replaceChildren();
+    $('pairCode').textContent = 'Hazırlanıyor…';
+    wait(async () => {
+      const code = await startPairing();
+      $('pairCode').textContent = pretty(code);
+      $('pairQr').replaceChildren(Qr.svg(pairLink(code)));
+      return true;
+    }, $('pairErr')).then((ok) => { if (!ok) $('pairCode').textContent = ''; });
+  };
+
+  const submitPair = async () => {
+    const done = await wait(() => receivePairing($('pairPin').value), $('pairErr'));
+    if (done) $('pairDialog').close();
+  };
+
+  const acctUI = () => {
+    const acct = me?.account;
+    $('acctNote').textContent = !me ? 'Hesap için önce adını kaydet.'
+      : me.displaced ? 'Hesabın başka cihazda açıldı. Burada kullanmak için tekrar giriş yap.'
+        : acct ? `Giriş yapıldı: ${acct.user}` : 'Hesap yok. Hesap oluşturursan başka cihazda kullanıcı adı ve şifreyle girersin.';
+    $('btnAcctCreate').hidden = Boolean(acct);
+    $('btnAcctPass').hidden = !acct;
+    $('btnAcctOut').hidden = !acct;
+    $('btnAcctCreate').disabled = !me || busy;
+    $('btnPairSend').disabled = !me || busy;
   };
 
   /* ---- Davet bağlantısı (kare kod) ---- */
   const memberLink = () => `${location.origin}${location.pathname}#uye=${me.code}`;
 
   const readLink = () => {
+    const pair = location.hash.match(/^#pair=([A-Z2-9]{8})$/);
+    if (pair) {
+      history.replaceState(history.state, '', location.pathname + location.search);
+      openPair('recv', pair[1]);
+      return;
+    }
     const found = location.hash.match(/^#uye=([A-Z2-9]{8})$/);
     if (!found) return;
     history.replaceState(history.state, '', location.pathname + location.search);
@@ -1365,6 +1677,7 @@ const Sync = (() => {
       $('meCode').replaceChildren(`${me.name} · `, chip);
     } else $('meCode').textContent = 'Adını kaydedince kodun oluşur';
     if (document.activeElement !== $('meName')) $('meName').value = me?.name || '';
+    acctUI();
     $('btnMeCopy').hidden = !me;
     $('btnMeQr').hidden = !me;
     if (!me) $('qrBox').hidden = true;
@@ -1457,6 +1770,22 @@ const Sync = (() => {
       if (file) loadRecovery(file);
     };
     $('shareDialog').querySelector('[data-close]').onclick = () => $('shareDialog').close();
+    $('btnAcctCreate').onclick = () => openAccount('create');
+    $('btnAcctLogin').onclick = () => openAccount('login');
+    $('btnAcctPass').onclick = () => openAccount('change');
+    $('btnAcctOut').onclick = () => { if (confirm('Hesaptan çıkılsın mı? Kimliğin bu cihazda kalır.')) signOut(); };
+    $('btnAcctGo').onclick = submitAccount;
+    $('btnPairSend').onclick = () => openPair('send');
+    $('btnPairRecv').onclick = () => openPair('recv');
+    $('btnPairGo').onclick = submitPair;
+    $('pairScan').onclick = scan;
+    ['acctUser', 'acctPass', 'acctPass2'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('btnAcctGo').click(); } }));
+    $('pairPin').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('btnPairGo').click(); } });
+    $('acctDialog').querySelector('[data-close]').onclick = () => $('acctDialog').close();
+    $('pairDialog').querySelector('[data-close]').onclick = () => $('pairDialog').close();
+    $('pairDialog').addEventListener('close', () => { stopScan(); stopPairing(); });
+    $('welcomeLogin').onclick = () => openAccount('login');
+    $('welcomePair').onclick = () => openPair('recv');
     $('btnMenu').addEventListener('click', renderUI); // liste adları güncel görünsün
     Store.onChange = () => teams().forEach((t) => { if (isOwner(t) || t.edit) schedule(t); });
     window.addEventListener('online', start);

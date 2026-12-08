@@ -96,6 +96,8 @@
       <div id="nameCard" class="edit-only name-card" hidden>
         <label for="nameInput">Adın ne? Gruba eklenebilmen için sana özel bir kod oluşturulur.</label>
         <div class="name-row"><input id="nameInput" maxlength="40" autocomplete="name" placeholder="Adın"><button type="button" id="btnNameSave" class="btn accent">Kaydet</button></div>
+        <p class="hint">Başka cihazdan mı geliyorsun?</p>
+        <div class="name-row"><button type="button" id="welcomeLogin" class="btn">Giriş yap</button><button type="button" id="welcomePair" class="btn">Kare kodla al</button></div>
       </div>
       <div id="updateBar" class="edit-only pending update-bar" role="status" hidden>
         <span>Yeni sürüm hazır</span><button type="button" id="btnUpdate" class="btn accent">Yenile</button>
@@ -428,6 +430,14 @@
       <button type="button" id="btnMeCopy" class="btn wide" hidden>Kodumu Kopyala</button>
       <button type="button" id="btnMeQr" class="btn wide" hidden>Kare Kodumu Göster</button>
       <div id="qrBox" class="qr-box" hidden></div>
+      <h4>Hesap ve cihazlar</h4>
+      <p id="acctNote" class="hint"></p>
+      <button type="button" id="btnAcctCreate" class="btn wide accent">Hesap Oluştur</button>
+      <button type="button" id="btnAcctLogin" class="btn wide">Giriş Yap</button>
+      <button type="button" id="btnAcctPass" class="btn wide" hidden>Şifreyi Değiştir</button>
+      <button type="button" id="btnAcctOut" class="btn wide" hidden>Hesaptan Çık</button>
+      <button type="button" id="btnPairSend" class="btn wide">Başka Cihaza Aktar (Kare Kod)</button>
+      <button type="button" id="btnPairRecv" class="btn wide">Kare Kodla Bu Cihaza Al</button>
       <details class="recovery">
         <summary>Kurtarma</summary>
         <p class="hint">Telefon değişirse kodunu ve gruplarını geri getirir. Dosyayı kimseyle paylaşma. Yeni grup kurunca ya da katılınca yeniden indir. Kişisel şarkıların için ayrıca Dışa Aktar kullan.</p>
@@ -454,6 +464,45 @@
       <p class="hint">Anahtar <a href="https://app.tavily.com" target="_blank" rel="noopener noreferrer">app.tavily.com</a> adresinden alınır; yalnızca bu telefonda saklanır.</p>
       </div>
       <p id="appVersion" class="hint"></p>
+    </div>
+  </dialog>
+
+  <!-- ============ HESAP ============ -->
+  <dialog id="acctDialog">
+    <header class="dlg-head">
+      <h3 id="acctTitle">Giriş yap</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="dlg-body">
+      <p id="acctHint" class="hint"></p>
+      <label id="acctUserRow">Kullanıcı adı<input id="acctUser" maxlength="30" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+      <label id="acctPassLabel">Şifre<input id="acctPass" type="password" autocomplete="current-password"></label>
+      <label id="acctPass2Row">Şifre (tekrar)<input id="acctPass2" type="password" autocomplete="new-password"></label>
+      <p id="acctErr" class="hint err" role="alert"></p>
+      <button type="button" id="btnAcctGo" class="btn wide accent">Giriş Yap</button>
+    </div>
+  </dialog>
+
+  <!-- ============ KARE KODLA AKTARIM ============ -->
+  <dialog id="pairDialog">
+    <header class="dlg-head">
+      <h3 id="pairTitle">Kare kodla aktar</h3>
+      <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="dlg-body">
+      <div id="pairSend">
+        <p class="hint">Diğer cihazda "Kare Kodla Bu Cihaza Al"a dokun; kodu yaz ya da kare kodu okut. Kod 10 dakika geçerli. Aktarınca bu cihaz gruplardan düşer.</p>
+        <div id="pairQr" class="qr-box"></div>
+        <p id="pairCode" class="pair-code"></p>
+      </div>
+      <div id="pairRecv" hidden>
+        <p class="hint">Eski cihazda "Başka Cihaza Aktar"a dokununca çıkan 8 karakterlik kodu yaz. Telefon kamerasıyla kare kodu okutursan uygulama kodu kendisi alır.</p>
+        <label>Kod<input id="pairPin" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+        <video id="pairVideo" class="pair-video" playsinline muted hidden></video>
+        <button type="button" id="pairScan" class="btn wide" hidden>Kamerayla Tara</button>
+        <button type="button" id="btnPairGo" class="btn wide accent">Bu Cihaza Al</button>
+      </div>
+      <p id="pairErr" class="hint err" role="alert"></p>
     </div>
   </dialog>
 

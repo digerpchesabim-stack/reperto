@@ -1150,3 +1150,10 @@ body.live .stage-mynote.empty { display: none; }
 [data-glass] :is(body, .stage, dialog, .leaf-page, .boot) { background-image: var(--wallpaper, none); background-attachment: fixed; background-size: cover; }
 [data-glass] .lib-head, [data-glass] header.lib-head { background-color: color-mix(in srgb, var(--bg-main) 55%, transparent); }
 [data-glass] :is(.card, .pop, dialog, .listen, .list-row, .list-pick, .name-card, .invite, .pending, .stage-mynote, .stage-top, .stage-bottom, .lib-bar, .pill, .btn, .chip, .tone, .code-chip, .toast, .theme-pick > summary) { -webkit-backdrop-filter: blur(var(--blur, 14px)) saturate(1.15); backdrop-filter: blur(var(--blur, 14px)) saturate(1.15); }
+
+/* Hesap ve aktarım */
+.hint.err { color: var(--danger-color); min-height: 1.2em; }
+.pair-code { margin: 6px 0 0; text-align: center; font-size: 1.9rem; font-weight: 700; letter-spacing: .12em; color: var(--accent-primary); }
+.pair-video { display: block; width: 100%; max-height: 260px; margin: 10px 0; border-radius: 12px; object-fit: cover; background: #000; }
+#acctDialog label, #pairRecv label { display: block; margin-top: 10px; }
+#acctDialog input, #pairRecv input { display: block; width: 100%; margin-top: 4px; }

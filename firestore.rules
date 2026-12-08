@@ -64,6 +64,41 @@ service cloud.firestore {
       }
     }
 
+    // Hesap kasası: kullanıcı adının özeti belge adıdır; içerik şifreyle sarılı anahtarla şifrelidir
+    match /vaults/{h} {
+      function vault(d) {
+        return d.keys().hasOnly(['code', 'salt', 'iter', 'wrapIv', 'wrap', 'iv', 'ciphertext', 'z', 'updatedAt'])
+          && d.code is string && d.code.matches('^[A-HJ-NP-Z2-9]{8}$')
+          && d.salt is string && d.salt.size() < 40
+          && d.iter is number && d.iter >= 100000 && d.iter <= 2000000
+          && d.wrapIv is string && d.wrapIv.size() < 40
+          && d.wrap is string && d.wrap.size() < 120
+          && d.iv is string && d.iv.size() < 40
+          && d.ciphertext is string && d.ciphertext.size() < 200000
+          && d.z in [0, 1]
+          && d.updatedAt is number;
+      }
+      // Kasayı yalnızca kodun şu anki sahibi yazar
+      function holder(code) {
+        return get(/databases/$(database)/documents/users/$(code)).data.uid == request.auth.uid;
+      }
+      allow get: if signed();
+      allow list: if false;
+      allow create: if signed() && h.matches('^[0-9a-f]{64}$') && vault(request.resource.data) && holder(request.resource.data.code);
+      allow update: if signed() && vault(request.resource.data) && holder(resource.data.code)
+        && request.resource.data.code == resource.data.code;
+      allow delete: if false;
+    }
+
+    // Kare kodla aktarım: geçici, şifreli; kodu bilen okur ve siler
+    match /pairings/{id} {
+      allow get: if signed();
+      allow list: if false;
+      allow create: if signed() && id.matches('^[0-9a-f]{64}$') && sealed(request.resource.data);
+      allow update: if false;
+      allow delete: if signed();
+    }
+
     match /teams/{team} {
       function owner() {
         return get(/databases/$(database)/documents/teams/$(team)).data.ownerUid == request.auth.uid;
