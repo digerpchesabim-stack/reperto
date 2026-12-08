@@ -1212,3 +1212,9 @@ body.live .stage-mynote.empty { display: none; }
 .stage-lists { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .list-chip { border: 0; border-radius: 999px; padding: 6px 12px; min-height: 32px; font: inherit; font-size: .85rem; font-weight: 600; background: color-mix(in srgb, var(--accent-primary) 18%, transparent); color: var(--accent-primary); cursor: pointer; }
 .chord-edit .stage-lists { display: none; }
+
+.live-bar { display: none; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; padding: 8px 10px 8px 14px; border-radius: 12px; font-weight: 600; background: var(--bg-elevated); border: 1px solid var(--border-color); }
+body.live .live-bar:not([hidden]) { display: flex; }
+.live-bar.on { border-color: var(--accent-primary); }
+.live-bar .btn { min-height: 40px; padding: 0 14px; }
+.live-bar .btn:disabled { opacity: .45; }

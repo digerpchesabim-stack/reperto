@@ -164,9 +164,10 @@ service cloud.firestore {
       match /policy/main {
         allow get: if signed() && (member() || owner());
         allow create, update: if signed() && owner()
-          && request.resource.data.keys().hasOnly(['mode', 'editors'])
+          && request.resource.data.keys().hasOnly(['mode', 'editors', 'conductors'])
           && request.resource.data.mode in ['owner', 'some', 'all']
-          && request.resource.data.editors is list && request.resource.data.editors.size() <= 30;
+          && request.resource.data.editors is list && request.resource.data.editors.size() <= 30
+          && (!('conductors' in request.resource.data) || (request.resource.data.conductors is list && request.resource.data.conductors.size() <= 30));
       }
 
       // Yetkili üyenin şarkı değişiklikleri (şarkı başına bir belge)
@@ -195,8 +196,13 @@ service cloud.firestore {
 
       // Canlı takip
       match /live/main {
+        function conductor() {
+          return member()
+            && exists(/databases/$(database)/documents/teams/$(team)/policy/main)
+            && request.auth.uid in get(/databases/$(database)/documents/teams/$(team)/policy/main).data.get('conductors', []);
+        }
         allow get: if signed() && (member() || owner());
-        allow create, update: if signed() && owner() && sealed(request.resource.data)
+        allow create, update: if signed() && (owner() || conductor()) && sealed(request.resource.data)
           && request.resource.data.ciphertext.size() < 1000;
       }
     }

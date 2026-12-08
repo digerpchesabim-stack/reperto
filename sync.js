@@ -26,6 +26,7 @@ const Sync = (() => {
   const MAX_MEMBERS = 30;
   const MAX_TEAMS = 10;
   const LIVE_FRESH = 10 * 60 * 1000;
+  const HEARTBEAT_TTL = 150 * 1000; // yönetici sinyali bu süre gelmezse yayın bitmiş sayılır
   const PLAY_FRESH = 30 * 1000; // eski bir Başlat sonradan kaydırmayı çalıştırmasın
 
   let state = { teams: [] };
@@ -83,6 +84,7 @@ const Sync = (() => {
       t.members ||= [];
       t.perm ||= 'owner';
       t.editors ||= [];
+      t.conductors ||= [];
     } else {
       t.state ||= { songIds: [], categories: [] };
       t.hash ||= {};
@@ -374,12 +376,16 @@ const Sync = (() => {
 
   // Yetki kuralı ve kurtarma kaydı
   const saveSettings = async (server, t) => {
-    const policy = { mode: t.perm, editors: t.members.filter((m) => t.editors.includes(m.code)).map((m) => m.uid) };
+    const policy = {
+      mode: t.perm,
+      editors: t.members.filter((m) => t.editors.includes(m.code)).map((m) => m.uid),
+      conductors: t.members.filter((m) => (t.conductors || []).includes(m.code)).map((m) => m.uid),
+    };
     const policyMark = `${server.uid}|${JSON.stringify(policy)}`;
     if (t.policyMark !== policyMark && await optional(server.set(path(t, '/policy/main'), policy))) t.policyMark = policyMark;
     const record = {
-      name: t.name, key: t.key, epoch: t.epoch, lists: t.lists, all: Boolean(t.all), loose: t.loose, perm: t.perm, editors: t.editors,
-      members: t.members, broadcast: Boolean(t.broadcast),
+      name: t.name, key: t.key, epoch: t.epoch, lists: t.lists, all: Boolean(t.all), loose: t.loose, perm: t.perm, editors: t.editors, conductors: t.conductors || [],
+      members: t.members,
     };
     const recordMark = `${server.uid}|${await fingerprint(record)}`;
     if (t.recordMark !== recordMark && alive(t)
@@ -664,6 +670,13 @@ const Sync = (() => {
 
   const setPolicy = (t, policy) => {
     const uid = backend?.uid;
+    const conduct = Boolean(policy) && Array.isArray(policy.conductors) && policy.conductors.includes(uid);
+    if (conduct !== Boolean(t.conduct)) {
+      t.conduct = conduct;
+      persist();
+      if (!conduct && conducting && !conductable().length) stopConduct();
+      updateBar();
+    }
     const edit = Boolean(policy) && (policy.mode === 'all' || (policy.mode === 'some' && policy.editors.includes(uid)));
     if (edit === Boolean(t.edit)) return;
     t.edit = edit;
@@ -680,16 +693,34 @@ const Sync = (() => {
     renderUI();
   };
 
+  // Gelen yayını çözer; yönetici adı şeridi ve devralma buradan beslenir
+  const readLive = async (t) => {
+    const r = rt(t);
+    const doc = r.live;
+    if (!doc || doc.epoch !== t.epoch) { r.msg = null; updateBar(); return null; }
+    if (r.msgIv !== doc.iv) {
+      try { r.msg = { ...(await open(doc, await importGroupKey(t.key))), at: doc.updatedAt }; r.msgIv = doc.iv; } catch { r.msg = null; }
+    }
+    const msg = r.msg;
+    if (msg && conducting && msg.uid !== backend?.uid && !msg.end && Date.now() - msg.at < LIVE_FRESH) {
+      stopConduct(true);
+      toast(`${msg.by || 'Başka biri'} sahne yönetimini devraldı`);
+    }
+    updateBar();
+    return msg;
+  };
+
   const follow = async (t) => {
     const r = rt(t);
     const doc = r.live;
-    if (!t.follow || !doc || !Store.settings.live || doc.iv === r.liveSeen || doc.epoch !== t.epoch) return;
+    if (t.follow === false || !doc || !Store.settings.live || doc.iv === r.liveSeen || doc.epoch !== t.epoch) return;
     if (Date.now() - doc.updatedAt > LIVE_FRESH) return;
-    const { id, play, pos } = await open(doc, await importGroupKey(t.key));
-    if (!alive(t) || !t.follow || !Store.settings.live) return;
+    const msg = await readLive(t);
+    if (!msg || !alive(t) || t.follow === false || !Store.settings.live) return;
     r.liveSeen = doc.iv;
+    if (msg.uid === backend?.uid || msg.end || msg.hb || !msg.id) return;
     const fresh = Date.now() - doc.updatedAt < PLAY_FRESH;
-    Stage.follow(t.ids[id] || String(id), fresh ? play : undefined, fresh ? pos : undefined);
+    Stage.follow(t.ids?.[msg.id] || String(msg.id), fresh ? msg.play : undefined, fresh ? msg.pos : undefined);
   };
 
   /* ---- Bağlantı ---- */
@@ -746,6 +777,11 @@ const Sync = (() => {
         r.proposals = found;
         renderUI();
       }, ignore));
+      r.stops.push(server.watch(path(t, '/live/main'), (doc) => {
+        if (!live()) return;
+        r.live = doc;
+        quietly(readLive(t).then(() => follow(t)));
+      }, ignore));
       return;
     }
     // Dinleme koparsa artan aralıklarla yeniden bağlan
@@ -772,7 +808,7 @@ const Sync = (() => {
     r.stops.push(server.watch(path(t, '/live/main'), (doc) => {
       if (!live()) return;
       r.live = doc;
-      quietly(follow(t));
+      quietly(readLive(t).then(() => follow(t)));
     }, ignore));
   };
 
@@ -944,6 +980,7 @@ const Sync = (() => {
         // Yeni anahtar: önce cihaza kaydedilir, yarıda kalırsa sonraki gönderim tamamlar
         t.members = t.members.filter((m) => m.uid !== member.uid);
         t.editors = t.editors.filter((c) => c !== member.code);
+        t.conductors = (t.conductors || []).filter((c) => c !== member.code);
         t.key = newGroupKey();
         t.epoch += 1;
         t.rekey = true;
@@ -1058,6 +1095,13 @@ const Sync = (() => {
   const setPerm = (t, perm, editors = t.editors) => {
     t.perm = perm;
     t.editors = editors;
+    persist();
+    renderUI();
+    schedule(t, 200);
+  };
+
+  const setConductors = (t, list) => {
+    t.conductors = list;
     persist();
     renderUI();
     schedule(t, 200);
@@ -1234,26 +1278,92 @@ const Sync = (() => {
     });
   };
 
-  // Kurucu Sahnede şarkı açınca, Başlat/Durdur'a basınca ve kaydıkça yayınlar
+  /* Sahne yönetimi: kurucu ve yetkilendirdiği üye Sahne modunda yayın yapar; aynı anda tek yönetici etkindir */
   let liveTimer = 0;
+  let beat = 0;
   let liveQueue = Promise.resolve(); // yazmalar basıldığı sırayla gider
   let now = { id: '', play: false };
+  let conducting = false;
+  const conductable = () => teams().filter((t) => isOwner(t) || t.conduct);
+  const groupId = (t, id) => (isOwner(t) ? id : Object.keys(t.ids || {}).find((g) => t.ids[g] === id) || id);
+  const holds = (t, id) => (isOwner(t) ? payload(t).songs.some((s) => s.id === id) : (t.state?.songIds || []).includes(groupId(t, id)));
+  const activeOf = (t) => {
+    const m = rt(t).msg;
+    return m && !m.end && Date.now() - m.at < HEARTBEAT_TTL ? m : null;
+  };
+  const send = (message, targets) => {
+    liveQueue = liveQueue.then(() => Promise.all(targets.map(async (t) => {
+      try {
+        const server = await connectFirebase();
+        const sealed = await seal({ ...message, id: message.id ? groupId(t, message.id) : '' }, await importGroupKey(t.key));
+        if (alive(t)) await server.set(path(t, '/live/main'), { ...sealed, epoch: t.epoch });
+      } catch { /* canlı takip isteğe bağlı: sahnede uyarı çıkmasın */ }
+    })));
+  };
   const broadcast = (wait) => {
-    const message = { ...now };
+    const message = { ...now, by: me?.name || '', uid: backend?.uid || '' };
     const { id } = message;
     clearTimeout(liveTimer);
-    if (!Store.settings.live || !navigator.onLine) return;
-    liveTimer = setTimeout(() => {
-      liveQueue = liveQueue.then(() => Promise.all(
-        owned().filter((t) => t.broadcast && payload(t).songs.some((s) => s.id === id)).map(async (t) => {
-          try {
-            const server = await connectFirebase();
-            const sealed = await seal(message, await importGroupKey(t.key));
-            if (alive(t)) await server.set(path(t, '/live/main'), { ...sealed, epoch: t.epoch });
-          } catch { /* canlı takip isteğe bağlı: sahnede uyarı çıkmasın */ }
-        })));
-    }, wait);
+    if (!conducting || !Store.settings.live || !navigator.onLine) return;
+    liveTimer = setTimeout(() => send(message, conductable().filter((t) => !id || holds(t, id))), wait);
   };
+  const stopConduct = (silent) => {
+    if (!conducting) return;
+    conducting = false;
+    clearInterval(beat);
+    clearTimeout(liveTimer);
+    if (!silent) send({ end: true, by: me?.name || '', uid: backend?.uid || '', id: '' }, conductable());
+    updateBar();
+  };
+  const startConduct = () => {
+    const targets = conductable();
+    if (!targets.length || !Store.settings.live) return false;
+    // Yetkili üye, başka biri yönetirken başlatamaz; kurucu devralabilir
+    if (!targets.some(isOwner) && targets.every((t) => activeOf(t) && rt(t).msg.uid !== backend?.uid)) { toast(`${activeOf(targets[0])?.by || 'Başka biri'} yönetiyor`); return false; }
+    conducting = true;
+    now = { id: Stage.currentId || '', play: false };
+    send({ ...now, start: true, by: me?.name || '', uid: backend?.uid || '' }, targets);
+    clearInterval(beat);
+    beat = setInterval(() => {
+      if (!conducting) { clearInterval(beat); return; }
+      send({ id: '', hb: true, by: me?.name || '', uid: backend?.uid || '' }, conductable());
+    }, 60000);
+    updateBar();
+    return true;
+  };
+
+  // Sahne modunun üstündeki şerit
+  const updateBar = () => {
+    const bar = document.getElementById('liveBar');
+    if (!bar) return;
+    const all = teams();
+    const mine = conductable();
+    const other = all.map(activeOf).find((m) => m && m.uid !== backend?.uid);
+    const who = conducting ? me?.name : other?.by;
+    document.querySelectorAll('.live-tag').forEach((n) => { n.textContent = who ? `SAHNE · ${who} yönetiyor` : 'SAHNE'; });
+    if (!all.length || !Store.settings.live) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const text = bar.querySelector('span');
+    const btn = bar.querySelector('button');
+    bar.classList.toggle('on', Boolean(who));
+    if (conducting) {
+      text.textContent = 'Sen yönetiyorsun';
+      btn.textContent = 'Sahneyi bitir';
+      btn.disabled = false;
+      btn.onclick = () => stopConduct();
+    } else if (other) {
+      text.textContent = `${other.by || 'Biri'} yönetiyor`;
+      btn.textContent = mine.some(isOwner) ? 'Ben yöneteyim' : 'Sahneyi başlat';
+      btn.disabled = !mine.some(isOwner);
+      btn.onclick = () => startConduct();
+    } else {
+      text.textContent = mine.length ? 'Sahneyi sen başlatabilirsin' : 'Sahneyi yetkili kişi başlatır';
+      btn.textContent = 'Sahneyi başlat';
+      btn.disabled = !mine.length;
+      btn.onclick = () => startConduct();
+    }
+  };
+
   const onSong = (id) => { now = { id, play: false }; broadcast(400); };
   const onPlay = (id, play) => { now = { id, play, pos: now.id === id ? now.pos : undefined }; broadcast(50); };
   // En üstteki satır: [sıra, satır içindeki pay]
@@ -1264,6 +1374,8 @@ const Sync = (() => {
   };
 
   const onMode = () => {
+    if (!Store.settings.live) stopConduct();
+    updateBar();
     teams().forEach((t) => {
       if (Store.settings.live) { follow(t).catch(() => {}); return; }
       if (!rt(t).pending) return;
@@ -1828,16 +1940,20 @@ const Sync = (() => {
     members.append(...t.members.map((member) => {
       const item = el('li', 'member');
       item.append(el('span', '', `${member.name} · ${pretty(member.code)}`), button('btn danger', 'Çıkar', () => removeMember(t, member)));
-      if (t.perm !== 'some') return item;
       const wrap = el('li');
       const row = el('div', 'member');
       row.append(...item.childNodes);
-      wrap.append(row, check('Düzenleyebilir', t.editors.includes(member.code),
-        (on) => setPerm(t, 'some', on ? [...t.editors, member.code] : t.editors.filter((c) => c !== member.code)), member.code));
+      wrap.append(row);
+      if (t.perm === 'some') {
+        wrap.append(check('Düzenleyebilir', t.editors.includes(member.code),
+          (on) => setPerm(t, 'some', on ? [...t.editors, member.code] : t.editors.filter((c) => c !== member.code)), member.code));
+      }
+      wrap.append(check('Sahne yöneticisi', (t.conductors || []).includes(member.code),
+        (on) => setConductors(t, on ? [...(t.conductors || []), member.code] : (t.conductors || []).filter((c) => c !== member.code)), `c${member.code}`));
       return wrap;
     }));
     nodes.push(members);
-    nodes.push(check('Sahne ekranımı yayınla (şarkı, Başlat/Durdur, satır)', Boolean(t.broadcast), (on) => { t.broadcast = on; persist(); schedule(t, 200); }, 'live'));
+    nodes.push(check('Canlı takip (Sahne modundayken)', t.follow !== false, (on) => { t.follow = on; persist(); follow(t).catch(() => {}); }, 'follow'));
     return nodes;
   };
 
@@ -1845,7 +1961,8 @@ const Sync = (() => {
     const nodes = [el('p', 'hint', t.edit
       ? 'Grup şarkılarını düzenleyebilirsin. Silme ve sıralama grup kurucusundadır; aynı şarkıda son kaydeden geçerli olur.'
       : 'Grup şarkılarını yalnızca grup kurucusu düzenler.')];
-    nodes.push(check('Canlı takip (Sahne modundayken)', Boolean(t.follow), (on) => {
+    if (t.conduct) nodes.push(el('p', 'hint', 'Bu grupta sahne yöneticisisin: Sahne modunda “Sahneyi başlat”a basınca herkes seni takip eder.'));
+    nodes.push(check('Canlı takip (Sahne modundayken)', t.follow !== false, (on) => {
       t.follow = on;
       persist();
       follow(t).catch(() => {});
@@ -2035,7 +2152,7 @@ const Sync = (() => {
   // Başka birinin kurduğu gruptan gelen şarkı mı? (ton kilidini yalnızca kurucu değiştirir)
   const isMemberCopy = (id) => teams().some((t) => !isOwner(t) && t.state?.songIds?.includes(id));
 
-  return { init, openPull, take, groups: () => teams().map((t) => ({ id: t.id, name: t.name, owner: isOwner(t) })), get ready() { return ready; }, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
+  return { init, openPull, take, groups: () => teams().map((t) => ({ id: t.id, name: t.name, owner: isOwner(t) })), get ready() { return ready; }, startConduct, stopConduct, updateBar, isMemberCopy, beforeReplace, onMode, onSong, onPlay, onScroll, canShare, shareList, busy: () => busy };
 })();
 
 Sync.init();
