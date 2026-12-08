@@ -1208,3 +1208,7 @@ body.live .stage-mynote.empty { display: none; }
 .bell-count { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #d93a2b; color: #fff; font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
 .bell-count[hidden] { display: none; }
 #invites { display: grid; gap: 10px; }
+
+.stage-lists { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.list-chip { border: 0; border-radius: 999px; padding: 6px 12px; min-height: 32px; font: inherit; font-size: .85rem; font-weight: 600; background: var(--accent-soft, #d9ebe8); color: var(--accent, #1d5a56); cursor: pointer; }
+.chord-edit .stage-lists { display: none; }

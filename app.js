@@ -2983,6 +2983,14 @@ const Stage = (() => {
     const from = Library.category;
     const all = [...new Set(Store.list('').filter((x) => Util.twinKey(x) === Util.twinKey(song)).flatMap((x) => x.categories))];
     const names = from && all.includes(from) ? [from] : all;
+    const chips = names.filter(Boolean).map((name) => {
+      const c = Util.el('button', 'list-chip', name);
+      c.type = 'button';
+      c.onclick = (e) => { e.stopPropagation(); backTo(name); };
+      return c;
+    });
+    $('stLists').replaceChildren(...chips);
+    $('stLists').hidden = !chips.length;
     $('stBack').replaceChildren(...(names.length ? names : ['']).map((name) => {
       const btn = Util.el('button', 'btn wide');
       btn.type = 'button';
@@ -4182,7 +4190,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 51; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 52; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
