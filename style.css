@@ -1210,5 +1210,5 @@ body.live .stage-mynote.empty { display: none; }
 #invites { display: grid; gap: 10px; }
 
 .stage-lists { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.list-chip { border: 0; border-radius: 999px; padding: 6px 12px; min-height: 32px; font: inherit; font-size: .85rem; font-weight: 600; background: var(--accent-soft, #d9ebe8); color: var(--accent, #1d5a56); cursor: pointer; }
+.list-chip { border: 0; border-radius: 999px; padding: 6px 12px; min-height: 32px; font: inherit; font-size: .85rem; font-weight: 600; background: color-mix(in srgb, var(--accent-primary) 18%, transparent); color: var(--accent-primary); cursor: pointer; }
 .chord-edit .stage-lists { display: none; }
