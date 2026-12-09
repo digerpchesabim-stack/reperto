@@ -4158,11 +4158,37 @@ const Take = (() => {
     }));
     $('takeDialog').showModal();
   };
-  const choose = (target) => {
-    const name = (prompt(`"${target.name}" içinde hangi listeye eklensin? (yeni ya da var olan ad)`, job.list || 'Alınanlar') || '').trim();
-    if (!name) return;
+  // İkinci adım: hedef alandaki listeler gösterilir; kaynak listenin adı varsa ilk sırada seçili gelir
+  const finish = (target, name) => {
     $('takeDialog').close();
     Sync.take(job.ids, name, target.id);
+  };
+  const choose = (target) => {
+    const existing = Store.categories.filter((c) => Store.wsOfList(c) === target.id);
+    const wanted = job.list || 'Alınanlar';
+    const auto = existing.find((c) => c === wanted) || wanted;
+    $('takeTitle').textContent = `"${target.name}" içinde hangi liste?`;
+    const row = (label, name, hint, primary) => {
+      const b = el('button', `ws-item${primary ? ' primary' : ''}`);
+      b.type = 'button';
+      b.append(el('span', 'ws-name', label));
+      if (hint) b.append(el('span', 'hint', hint));
+      b.onclick = () => finish(target, name);
+      return b;
+    };
+    const others = existing.filter((c) => c !== auto);
+    const fresh = el('button', 'ws-item');
+    fresh.type = 'button';
+    fresh.append(el('span', 'ws-name', '+ Yeni liste…'));
+    fresh.onclick = () => {
+      const name = (prompt('Yeni listenin adı', '') || '').trim();
+      if (name) finish(target, name);
+    };
+    $('takeGrid').replaceChildren(
+      row(auto, auto, existing.includes(auto) ? 'önerilen · var olan liste' : 'önerilen · yeni açılır', true),
+      ...others.map((c) => row(c, c)),
+      fresh,
+    );
   };
   const init = () => { $('takeClose').onclick = () => $('takeDialog').close(); };
   return { init, open };
@@ -4241,7 +4267,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 58; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 59; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
