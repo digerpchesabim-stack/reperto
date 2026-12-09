@@ -1472,7 +1472,8 @@ const Library = (() => {
   let reordering = false;
 
   /* ---- Liste seçimi: tek büyük düğme, dokununca liste penceresi ---- */
-  const countOf = (name) => Store.list(name).length;
+  // Tümü'nde aynı şarkının kopyaları tek sayılır (satırlar da öyle gösteriliyor)
+  const countOf = (name) => (name ? Store.list(name).length : new Set(Store.list('').map(Util.twinKey)).size);
 
   const renderChips = () => {
     if (category && !Store.lists.includes(category)) category = '';
@@ -1938,7 +1939,7 @@ const Library = (() => {
     const bar = $('artistBar');
     const rows = [];
     if (artist) {
-      const n = Store.list('').filter(byArtist).length;
+      const n = new Set(Store.list('').filter(byArtist).map(Util.twinKey)).size;
       const row = el('div', 'artist-row on');
       const label = el('span', '', `Sanatçı: ${artistName} · ${n} şarkı`);
       const x = el('button', 'btn', 'Kaldır ✕');
@@ -4190,7 +4191,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 53; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 54; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
