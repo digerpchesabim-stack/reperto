@@ -450,6 +450,18 @@ const Sync = (() => {
     return { done, waiting };
   };
 
+  const pullSibling = async (server, t) => {
+    try {
+      const doc = await server.get(path(t, '/library/main'));
+      if (!doc || doc.epoch !== t.epoch || doc.iv === t.lastIv) return;
+      const lib = await open(doc, await importGroupKey(t.key));
+      if (!Array.isArray(lib.songs)) return;
+      Store.merge(Store.parseData(lib), true);
+      t.lastIv = doc.iv;
+      persist();
+    } catch { /* okunamazsa bu turda atlanır */ }
+  };
+
   // Kurucu: paylaşılanları gönder. Aynı içerik yeniden yazılmaz (force hariç).
   const push = (t, force = false) => inOrder(() => doPush(t, force));
   const doPush = async (t, force) => {
@@ -463,6 +475,9 @@ const Sync = (() => {
     const server = await connectFirebase();
     if (!alive(t)) return null;
     const { done } = await absorb(t);
+    if (!alive(t)) return null;
+    // Aynı hesapla girilen diğer kurucu cihazın gönderdikleri önce alınır; böylece üst üste yazılmaz
+    await pullSibling(server, t);
     if (!alive(t)) return null;
     const lib = payload(t);
     const mark = await fingerprint(lib);
@@ -482,6 +497,7 @@ const Sync = (() => {
       if (t.rekey && !(await distribute(server, t))) return null;
       if (!alive(t) || t.epoch !== epoch || t.paused !== pause) return null;
       await server.set(path(t, '/library/main'), { ...sealed, epoch });
+      t.lastIv = sealed.iv;
       if (!alive(t) || t.epoch !== epoch) return null;
       delete t.rekey;
       delete t.allow;
@@ -781,6 +797,10 @@ const Sync = (() => {
         if (!live()) return;
         r.live = doc;
         quietly(readLive(t).then(() => follow(t)));
+      }, ignore));
+      // Başka bir kurucu cihaz repertuvarı değiştirdiyse bu cihaz da alır
+      r.stops.push(server.watch(path(t, '/library/main'), (doc) => {
+        if (live() && doc.iv !== t.lastIv && !t.paused) schedule(t, 1500);
       }, ignore));
       return;
     }
@@ -1646,16 +1666,43 @@ const Sync = (() => {
     toast('Hesaptan çıkıldı; kimliğin bu cihazda duruyor');
   };
 
+  // Aynı hesapla girilen cihazlardaki kişisel şarkılar ve listeler kasadan birleştirilir
+  const pullVault = async () => {
+    const acct = me?.account;
+    if (!acct || me.displaced || !navigator.onLine || Store.settings.live) return;
+    try {
+      const server = await connectFirebase();
+      const doc = await server.get(`vaults/${acct.h}`);
+      if (!doc || doc.iv === acct.wroteIv || doc.iv === acct.pulledIv) return;
+      const bundle = await open(doc, await aesKey(fromBase64(acct.dk)));
+      acct.pulledIv = doc.iv;
+      if (bundle?.library && Array.isArray(bundle.library.songs)) {
+        const r = Store.merge(Store.parseData(bundle.library), true);
+        if (r.added || r.updated) { Library.render(); Workspace.renderButton?.(); }
+      }
+      if (bundle?.wsMeta && typeof bundle.wsMeta === 'object') {
+        const have = JSON.parse(localStorage.getItem(WSMETA) || '{}') || {};
+        let changed = false;
+        Object.keys(bundle.wsMeta).slice(0, 30).forEach((k) => { if (!have[k]) { have[k] = bundle.wsMeta[k]; changed = true; } });
+        if (changed) { localStorage.setItem(WSMETA, JSON.stringify(have)); Workspace.renderButton?.(); }
+      }
+      saveMe();
+    } catch { /* sonraki turda yeniden denenir */ }
+  };
+
   // Gruplar değişince kasadaki grup listesi de güncellenir
   let vaultTimer = 0;
   const flushVault = async () => {
     const acct = me?.account;
     if (!acct || !navigator.onLine || owned().some((t) => !t.secured || !t.recordMark)) return;
+    await pullVault();
     const mark = teamsMark() + libMark();
     if (acct.mark === mark) return;
     try {
       const server = await connectFirebase();
-      await server.set(`vaults/${acct.h}`, await vaultDoc(acct));
+      const doc = await vaultDoc(acct);
+      await server.set(`vaults/${acct.h}`, doc);
+      acct.wroteIv = doc.iv;
       acct.mark = mark;
       saveMe();
     } catch { /* sonraki değişiklikte yeniden denenir */ }
@@ -2093,6 +2140,10 @@ const Sync = (() => {
   let ready = Promise.resolve('none'); // açılıştaki ilk eşitlemenin sonucu
 
   const init = () => {
+    setInterval(() => { if (!document.hidden) pullVault(); }, 90000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(pullVault, 1500); });
+    window.addEventListener('online', () => setTimeout(pullVault, 1500));
+    setTimeout(pullVault, 6000);
     load();
     me = read(ME);
     $('btnNameSave').onclick = () => saveName($('nameInput').value);
