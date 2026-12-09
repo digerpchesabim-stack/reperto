@@ -1026,6 +1026,22 @@ const Store = (() => {
     return out;
   };
 
+  // Silinenlerin izi: diğer cihazlar da siler (90 gün tutulur)
+  const cleanTomb = (raw) => {
+    const out = { s: Object.create(null), l: Object.create(null) };
+    const cut = Date.now() - 90 * 864e5;
+    ['s', 'l'].forEach((k) => {
+      const src = raw && typeof raw[k] === 'object' && raw[k] ? raw[k] : {};
+      Object.keys(src).slice(0, 2000).forEach((key) => { if (Number.isFinite(src[key]) && src[key] > cut && key.length <= 80) out[k][key] = src[key]; });
+    });
+    return out;
+  };
+  const cleanAt = (raw, categories) => {
+    const out = Object.create(null);
+    if (raw && typeof raw === 'object') categories.forEach((n) => { if (Number.isFinite(raw[n])) out[n] = raw[n]; });
+    return out;
+  };
+
   const parseData = (raw) => {
     if (!raw || !Array.isArray(raw.songs)) throw new Error('Geçersiz Repertone verisi');
     const songs = raw.songs.filter((s) => s && typeof s === 'object').map(normalize);
@@ -1040,6 +1056,8 @@ const Store = (() => {
       categories,
       orders: cleanOrders(raw.orders, songs),
       wsOf: cleanWs(raw.wsOf, categories),
+      tomb: cleanTomb(raw.tomb),
+      catAt: cleanAt(raw.catAt, categories),
       settings: {
         fontSize: int(settings.fontSize, 12, 44, 20),
         chords: settings.chords === true, // akorlar istenince açılır
@@ -1192,6 +1210,7 @@ const Store = (() => {
     if (!Trash.add({ type: 'song', name: song.title, song })
       && !confirm('Silinenler kutusuna yazılamadı (depolama dolu). Kalıcı olarak silinsin mi?')) return false;
     data.songs = data.songs.filter((s) => s.id !== id);
+    data.tomb.s[id] = Date.now();
     syncOrders();
     save();
     return true;
@@ -1234,6 +1253,8 @@ const Store = (() => {
     for (let n = 2; data.categories.some((c) => fold(c) === fold(unique2)); n++) unique2 = `${clean.slice(0, 34)} (${n})`;
     data.categories.push(unique2);
     data.wsOf[unique2] = ws || 'p';
+    data.catAt[unique2] = Date.now();
+    delete data.tomb.l[unique2];
     save();
     return unique2;
   };
@@ -1250,7 +1271,10 @@ const Store = (() => {
     });
     delete data.orders[name];
     delete data.wsOf[name];
+    delete data.catAt[name];
+    data.tomb.l[name] = Date.now();
     if (only.length) {
+      only.forEach((id) => { data.tomb.s[id] = Date.now(); });
       only.forEach((id) => {
         const song = get(id);
         if (song) Trash.add({ type: 'song', name: song.title, song });
@@ -1266,6 +1290,32 @@ const Store = (() => {
     const sig = (s) => `${fold(s.title)}|${fold(s.artist)}`;
     const result = { added: 0, updated: 0, same: 0 };
     const ids = new Map(); // gelen id -> bendeki id
+    // Başka cihazda silinenler burada da silinir; burada silinenler geri gelmez
+    const tomb = data.tomb;
+    Object.keys(incoming.tomb?.s || {}).forEach((id) => {
+      const ts = incoming.tomb.s[id];
+      const i = data.songs.findIndex((x) => x.id === id);
+      if (i >= 0 && data.songs[i].updatedAt <= ts) {
+        Trash.add({ type: 'song', name: data.songs[i].title, song: data.songs[i] });
+        data.songs.splice(i, 1);
+      }
+      if ((tomb.s[id] || 0) < ts) tomb.s[id] = ts;
+    });
+    Object.keys(incoming.tomb?.l || {}).forEach((name) => {
+      const ts = incoming.tomb.l[name];
+      if (data.categories.includes(name) && (data.catAt[name] || 0) <= ts) {
+        data.categories = data.categories.filter((c) => c !== name);
+        data.songs.forEach((x) => { x.categories = x.categories.filter((c) => c !== name); });
+        delete data.orders[name];
+        delete data.wsOf[name];
+      }
+      if ((tomb.l[name] || 0) < ts) tomb.l[name] = ts;
+    });
+    const dead = (name) => (tomb.l[name] || 0) > (incoming.catAt?.[name] || 0);
+    incoming.songs = incoming.songs.filter((x) => (tomb.s[x.id] || 0) < x.updatedAt)
+      .map((x) => ({ ...x, categories: x.categories.filter((c) => !dead(c)) }));
+    incoming.categories = incoming.categories.filter((c) => !dead(c));
+    Object.keys(incoming.catAt || {}).forEach((n) => { if ((data.catAt[n] || 0) < incoming.catAt[n]) data.catAt[n] = incoming.catAt[n]; });
     // Birleştirmeden önceki sıram korunur
     const mineBefore = new Map(Object.keys(incoming.orders).map((name) => [name, list(name).map((s) => s.id)]));
     incoming.songs.forEach((song) => {
@@ -1428,7 +1478,7 @@ const Store = (() => {
   // Başka cihaza aktarım: bütün şarkılar, listeler ve alan atamaları (görseller dışında)
   const exportAll = () => ({
     songs: data.songs.map(({ images, ...song }) => song),
-    categories: data.categories, orders: data.orders, wsOf: data.wsOf,
+    categories: data.categories, orders: data.orders, wsOf: data.wsOf, tomb: data.tomb, catAt: data.catAt,
   });
 
   const replace = (incoming) => {
@@ -4191,7 +4241,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 55; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 56; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

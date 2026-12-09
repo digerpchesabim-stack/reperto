@@ -263,7 +263,10 @@ const Sync = (() => {
       .map((s) => ({ ...bare(s), categories: s.categories.filter((c) => shared.has(c)) }));
     const orders = {};
     categories.forEach((c) => { if (Store.snapshot.orders[c]) orders[c] = Store.snapshot.orders[c]; });
-    return { categories, songs, orders };
+    // Silinenlerin izi (yalnızca kurucu cihazlar arası): paylaşılan listelerin adları ve şarkı kimlikleri
+    const { tomb, catAt } = Store.snapshot;
+    const lists = Object.fromEntries(Object.entries(tomb.l).filter(([n]) => shared.has(n) || t.all));
+    return { categories, songs, orders, tomb: { s: tomb.s, l: lists }, catAt: Object.fromEntries(Object.entries(catAt).filter(([n]) => shared.has(n))) };
   };
 
   const counts = (lib) => `${lib.categories.length} liste · ${lib.songs.length} şarkı`;
