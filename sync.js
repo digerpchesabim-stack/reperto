@@ -1421,10 +1421,36 @@ const Sync = (() => {
 
   /* ---- Kurtarma ---- */
   // Kimlik ve grup listesi; kurtarma dosyası, hesap kasası ve kare kodla aktarım aynı içeriği taşır
+  // Kimlik aktarımla başka cihaza geçtiyse, gizli değeri bilen bu cihaz geri alabilir
+  const reclaimIdentity = async () => {
+    const server = await connectFirebase();
+    const found = await server.get(`users/${me.code}`).catch(() => null);
+    if (!found || found.uid === server.uid || !me.secret) return;
+    await server.set(`users/${me.code}/claims/${server.uid}`, { secret: me.secret });
+    await server.set(`users/${me.code}`, { uid: server.uid, name: me.name, pub: me.pub });
+    await optional(server.remove(`users/${me.code}/claims/${server.uid}`));
+    me.registered = `${server.uid}|${me.code}|${me.name}`;
+    me.secured = '';
+    saveMe();
+  };
   const buildRecovery = async () => {
+    await reclaimIdentity();
     await secure();
     for (const t of owned()) {
-      await push(t);
+      // Kurucu kaydı başka cihaza geçmişse (ör. tablet devraldı) bu cihaz yazamaz; kaydı kurucu cihaz tutar
+      try { await push(t); delete t.stale; } catch (error) {
+        if (!denied(error)) throw error;
+        // Kurucu kaydı başka cihaza geçmişse gizli değerle geri alınır
+        try {
+          const server = await connectFirebase();
+          await server.set(`teams/${t.id}/claims/${server.uid}`, { secret: me.secret });
+          await server.set(`teams/${t.id}`, { ownerUid: server.uid, ownerPub: me.pub });
+          await optional(server.remove(`teams/${t.id}/claims/${server.uid}`));
+          t.secured = ''; t.recordMark = '';
+          await push(t, true);
+          delete t.stale;
+        } catch { t.stale = true; continue; }
+      }
       if (!t.secured || !t.recordMark) throw new Error(`"${t.name}" için kurtarma kaydı yazılamadı; güvenlik kurallarını güncelle`);
     }
     return recoveryContent(true);
@@ -1719,7 +1745,7 @@ const Sync = (() => {
   let vaultTimer = 0;
   const flushVault = async () => {
     const acct = me?.account;
-    if (!acct || !navigator.onLine || owned().some((t) => !t.secured || !t.recordMark)) return;
+    if (!acct || !navigator.onLine || owned().some((t) => !t.stale && (!t.secured || !t.recordMark))) return;
     await pullVault();
     const mark = teamsMark() + libMark();
     if (acct.mark === mark) return;
