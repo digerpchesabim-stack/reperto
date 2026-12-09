@@ -1670,13 +1670,22 @@ const Sync = (() => {
   };
 
   // Aynı hesapla girilen cihazlardaki kişisel şarkılar ve listeler kasadan birleştirilir
-  const pullVault = async () => {
+  const syncLine = () => {
     const acct = me?.account;
-    if (!acct || me.displaced || !navigator.onLine || Store.settings.live) return;
+    const at = (x) => (x ? new Date(x).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : '—');
+    return `Sürüm ${typeof APP_VERSION === 'undefined' ? '?' : APP_VERSION} · Kod ${me ? pretty(me.code) : '—'} · ${acct ? `Hesap ${acct.user}` : 'Hesaba girilmemiş: bu cihaz eşitlenmez'}`
+      + (acct ? ` · Son alma ${at(acct.pulledAt)} · Son gönderme ${at(acct.wroteAt)}${vaultError ? ` · Hata: ${vaultError}` : ''}` : '');
+  };
+  let vaultError = '';
+  const pullVault = async (force = false) => {
+    const acct = me?.account;
+    if (!acct || me.displaced || !navigator.onLine || (Store.settings.live && !force)) return;
     try {
       const server = await connectFirebase();
       const doc = await server.get(`vaults/${acct.h}`);
-      if (!doc || doc.iv === acct.wroteIv || doc.iv === acct.pulledIv) return;
+      acct.pulledAt = Date.now();
+      vaultError = '';
+      if (!doc || (!force && (doc.iv === acct.wroteIv || doc.iv === acct.pulledIv))) return;
       const bundle = await open(doc, await aesKey(fromBase64(acct.dk)));
       acct.pulledIv = doc.iv;
       if (bundle?.library && Array.isArray(bundle.library.songs)) {
@@ -1690,7 +1699,20 @@ const Sync = (() => {
         if (changed) { localStorage.setItem(WSMETA, JSON.stringify(have)); Workspace.renderButton?.(); }
       }
       saveMe();
-    } catch { /* sonraki turda yeniden denenir */ }
+    } catch (error) { vaultError = String(error?.code || error?.message || 'bağlantı').slice(0, 40); }
+  };
+
+  const syncAccount = async () => {
+    const acct = me?.account;
+    if (!acct) { toast('Önce hesaba giriş yap'); return; }
+    if (me.displaced) { toast('Hesabın başka cihazda açıldı; tekrar giriş yap'); return; }
+    toast('Eşitleniyor…');
+    await pullVault(true);
+    acct.mark = '';
+    await flushVault();
+    for (const t of owned()) { try { await push(t); } catch { /* grup bağlantısı yoksa atlanır */ } }
+    renderUI();
+    toast(vaultError ? `Eşitlenemedi: ${vaultError}` : 'Eşitlendi');
   };
 
   // Gruplar değişince kasadaki grup listesi de güncellenir
@@ -1706,9 +1728,10 @@ const Sync = (() => {
       const doc = await vaultDoc(acct);
       await server.set(`vaults/${acct.h}`, doc);
       acct.wroteIv = doc.iv;
+      acct.wroteAt = Date.now();
       acct.mark = mark;
       saveMe();
-    } catch { /* sonraki değişiklikte yeniden denenir */ }
+    } catch (error) { vaultError = String(error?.code || error?.message || 'bağlantı').slice(0, 40); }
   };
   // Gruplar değişince hızlı, şarkılar değişince daha seyrek
   var vaultSoon = (delay = 4000) => {
@@ -1894,6 +1917,8 @@ const Sync = (() => {
     $('btnAcctCreate').hidden = Boolean(acct);
     $('btnAcctPass').hidden = !acct;
     $('btnAcctOut').hidden = !acct;
+    $('btnSyncNow').hidden = !acct;
+    $('syncInfo').textContent = syncLine();
     $('btnAcctCreate').disabled = !me || busy;
     $('btnPairSend').disabled = !me || busy;
   };
@@ -2167,6 +2192,7 @@ const Sync = (() => {
     $('btnAcctCreate').onclick = () => openAccount('create');
     $('btnAcctLogin').onclick = () => openAccount('login');
     $('btnAcctPass').onclick = () => openAccount('change');
+    $('btnSyncNow').onclick = () => { syncAccount(); };
     $('btnAcctOut').onclick = () => { if (confirm('Hesaptan çıkılsın mı? Kimliğin bu cihazda kalır.')) signOut(); };
     $('btnAcctGo').onclick = submitAccount;
     $('btnPairSend').onclick = () => openPair('send');
