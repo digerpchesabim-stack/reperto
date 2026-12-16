@@ -1218,3 +1218,23 @@ body.live .live-bar:not([hidden]) { display: flex; }
 .live-bar.on { border-color: var(--accent-primary); }
 .live-bar .btn { min-height: 40px; padding: 0 14px; }
 .live-bar .btn:disabled { opacity: .45; }
+
+/* ---- Sıralama modu: kompakt satır, taşıma menüsü ---- */
+.song-list.reordering .card-artist { display: none; }
+.song-item.reorder .card { min-height: 46px; padding-block: 6px; }
+.song-item.reorder .btn { min-height: 44px; }
+.song-item.reorder > .card-num { cursor: pointer; border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 4px; min-width: 2.4em; text-align: center; background: var(--bg-surface); }
+.song-item.reorder .card { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.song-item.moved .card { border-color: var(--accent-primary); box-shadow: 0 0 0 2px var(--accent-primary); transition: box-shadow .3s; }
+.move-body { display: grid; gap: 10px; }
+.move-opt { display: flex; align-items: center; gap: 8px; justify-content: center; min-height: 48px; box-shadow: var(--lift); text-align: left; }
+.move-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.move-num { width: 5em; min-height: 44px; font-size: 1.1rem; text-align: center; }
+.move-pick { display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.move-pick .move-opt { justify-content: flex-start; }
+.move-n { color: var(--text-muted); min-width: 2.2em; font-variant-numeric: tabular-nums; }
+.move-t { overflow-wrap: anywhere; }
+.move-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.move-row > span { grid-column: 1 / -1; }
+.move-row .move-num { width: 100%; min-width: 0; }
+.move-row .btn { min-height: 44px; padding-inline: 20px; box-shadow: var(--lift); }

@@ -1777,9 +1777,104 @@ const Library = (() => {
     handle.setAttribute('aria-hidden', 'true'); // klavye ve ekran okuyucu ↑ ↓ kullanır
     handle.addEventListener('pointerdown', (e) => dragStart(e, li));
     handle.addEventListener('contextmenu', (e) => e.preventDefault());
-    li.append(el('span', 'card-num', `${index + 1}.`), body,
+    const num = el('span', 'card-num', `${index + 1}.`);
+    num.setAttribute('role', 'button');
+    num.tabIndex = 0;
+    num.setAttribute('aria-label', `${song.title}: taşıma menüsü`);
+    num.onclick = () => openMove(song.id);
+    num.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMove(song.id); } };
+    // Satıra uzun basınca da taşıma menüsü açılır
+    let press = null;
+    const stop = () => { clearTimeout(press); press = null; };
+    body.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      const x = e.clientX, y = e.clientY;
+      stop();
+      press = setTimeout(() => { press = null; openMove(song.id); }, 550);
+      const check = (m) => { if (Math.hypot(m.clientX - x, m.clientY - y) > 8) { stop(); body.removeEventListener('pointermove', check); } };
+      body.addEventListener('pointermove', check);
+      const done = () => { stop(); body.removeEventListener('pointermove', check); };
+      body.addEventListener('pointerup', done, { once: true });
+      body.addEventListener('pointercancel', done, { once: true });
+    });
+    body.addEventListener('contextmenu', (e) => e.preventDefault());
+    li.append(num, body,
       move('move-up', '↑', -1, 'yukarı taşı'), move('move-down', '↓', 1, 'aşağı taşı'), handle);
     return li;
+  };
+
+  /* ---- Hızlı taşıma: en üste, en alta, sıraya, şu şarkıdan sonra ---- */
+  const moveTo = (id, index) => {
+    const ids = Store.list(category).map((s) => s.id);
+    const from = ids.indexOf(id);
+    if (from < 0) return;
+    const to = Math.max(0, Math.min(ids.length - 1, index));
+    ids.splice(from, 1);
+    ids.splice(to, 0, id);
+    Store.setOrder(category, ids);
+    $('moveDialog').close();
+    renderList();
+    const item = [...$('songList').children].find((li) => li.dataset.id === id);
+    if (!item) return;
+    item.scrollIntoView({ block: 'center' });
+    item.classList.add('moved');
+    setTimeout(() => item.classList.remove('moved'), 1600);
+  };
+
+  const openMove = (id) => {
+    if (!reordering || !category) return;
+    const songs = Store.list(category);
+    const at = songs.findIndex((s) => s.id === id);
+    if (at < 0) return;
+    const song = songs[at];
+    const btn = (label, onclick, disabled) => {
+      const b = el('button', 'btn move-opt', label);
+      b.type = 'button';
+      b.disabled = Boolean(disabled);
+      b.onclick = onclick;
+      return b;
+    };
+    const menu = () => {
+      $('moveTitle').textContent = `${at + 1}. ${song.title}`;
+      const num = el('input', 'move-num');
+      num.type = 'number';
+      num.inputMode = 'numeric';
+      num.min = '1';
+      num.max = String(songs.length);
+      num.value = String(at + 1);
+      num.setAttribute('aria-label', 'Sıra numarası');
+      const go = () => {
+        const n = parseInt(num.value, 10);
+        if (!Number.isFinite(n) || n < 1 || n > songs.length) { toast(`1 ile ${songs.length} arasında bir sayı yaz`); return; }
+        moveTo(id, n - 1);
+      };
+      num.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+      const row = el('div', 'move-row');
+      row.append(el('span', '', 'Sıraya taşı:'), num, btn('Taşı', go));
+      $('moveBody').replaceChildren(
+        btn('⤒  En üste al', () => moveTo(id, 0), at === 0),
+        btn('⤓  En alta al', () => moveTo(id, songs.length - 1), at === songs.length - 1),
+        row,
+        btn('Şu şarkıdan sonra…', pick, songs.length < 2),
+      );
+    };
+    const pick = () => {
+      $('moveTitle').textContent = `"${song.title}" hangi şarkıdan sonra gelsin?`;
+      const others = songs.filter((s) => s.id !== id);
+      const list = el('div', 'move-pick');
+      others.forEach((s) => {
+        const i = songs.indexOf(s);
+        const b = el('button', 'btn move-opt');
+        b.type = 'button';
+        b.append(el('span', 'move-n', `${i + 1}.`), el('span', 'move-t', s.title));
+        // Kaynak şarkı çıkınca hedefin yeni sırası: hedef önce geliyorsa i + 1, sonra geliyorsa i
+        b.onclick = () => moveTo(id, i < at ? i + 1 : i);
+        list.append(b);
+      });
+      $('moveBody').replaceChildren(list, btn('← Geri', menu));
+    };
+    menu();
+    $('moveDialog').showModal();
   };
 
   const renderSetBar = (songs) => {
@@ -2125,6 +2220,7 @@ const Library = (() => {
     };
     $('search').addEventListener('input', () => { reordering = false; renderList(); });
     $('btnReorder').onclick = toggleReorder;
+    $('moveClose').onclick = () => $('moveDialog').close();
     $('listPick').onclick = openListDialog;
     $('btnListNew').onclick = newList;
     $('listDialog').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => $('listDialog').close(); });
@@ -4267,7 +4363,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 59; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 60; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
