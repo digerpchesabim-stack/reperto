@@ -132,9 +132,12 @@ const Exporter = (() => {
 
     paragraph(text, style, size, color, gap) {
       this.font(style, size);
-      this.ctx.fillStyle = color;
-      this.wrap(text, W - 2 * MARGIN).forEach((line) => {
+      const lines = this.wrap(text, W - 2 * MARGIN);
+      lines.forEach((line) => {
         this.ensure(size * 1.4);
+        // Yeni sayfada tuval ayarları sıfırlanır: yazı tipi ve renk her satırda yeniden verilir
+        this.font(style, size);
+        this.ctx.fillStyle = color;
         this.ctx.fillText(line, MARGIN, this.y + size);
         this.y += size * 1.4;
       });
@@ -168,7 +171,7 @@ const Exporter = (() => {
 
     // Akorlu ya da akorsuz bir söz satırını genişliğe sığdırıp çizer
     line(block) {
-      const { ctx, px } = this;
+      const { px } = this;
       const gap = px * 0.3;
       const maxW = W - 2 * MARGIN;
       const lyricFont = `${px}px ${FONT}`;
@@ -176,17 +179,18 @@ const Exporter = (() => {
       const rowH = block.hasChord ? px * 2.55 : px * 1.4;
 
       // Kelimeleri ölç
+      const { ctx: measure } = this;
       const tokens = block.items.map((item) => {
         if (item.space) {
-          ctx.font = lyricFont;
-          return { space: true, w: ctx.measureText(' ').width * Math.min(item.space.length, 3) };
+          measure.font = lyricFont;
+          return { space: true, w: measure.measureText(' ').width * Math.min(item.space.length, 3) };
         }
         let w = 0;
         const segs = item.word.map((seg) => {
-          ctx.font = lyricFont;
-          const tw = ctx.measureText(seg.text).width;
+          measure.font = lyricFont;
+          const tw = measure.measureText(seg.text).width;
           let cw = 0;
-          if (seg.chord) { ctx.font = chordFont; cw = ctx.measureText(seg.chord).width + gap; }
+          if (seg.chord) { measure.font = chordFont; cw = measure.measureText(seg.chord).width + gap; }
           const sw = Math.max(tw, cw);
           const out = { ...seg, x: w, w: sw };
           w += sw;
@@ -210,6 +214,7 @@ const Exporter = (() => {
 
       rows.forEach((items) => {
         this.ensure(rowH);
+        const ctx = this.ctx; // sayfa değişmiş olabilir: güncel tuval
         items.forEach((token) => {
           if (token.space) return;
           token.segs.forEach((seg) => {
@@ -255,9 +260,9 @@ const Exporter = (() => {
       this.paragraph(subtitle, '', px * 0.9, '#555', px * 0.8);
       const num = px * 2.6;
       songs.forEach((song, i) => {
+        this.ensure(px * 2);
         this.font('bold', px * 1.1);
         const head = this.ctx.measureText(song.title).width;
-        this.ensure(px * 2);
         this.ctx.fillStyle = '#777';
         this.ctx.textAlign = 'right';
         this.ctx.fillText(`${i + 1}.`, MARGIN + num - px * 0.5, this.y + px * 1.1);
