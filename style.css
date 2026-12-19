@@ -1238,3 +1238,9 @@ body.live .live-bar:not([hidden]) { display: flex; }
 .move-row > span { grid-column: 1 / -1; }
 .move-row .move-num { width: 100%; min-width: 0; }
 .move-row .btn { min-height: 44px; padding-inline: 20px; box-shadow: var(--lift); }
+
+/* ---------- PDF dışa aktarma ---------- */
+.set-info { display: inline-flex; align-items: center; gap: 8px; }
+.set-info .btn.icon { width: 40px; min-height: 40px; }
+#printDialog .seg { display: flex; gap: 8px; flex-wrap: wrap; }
+#printDialog .seg .btn { flex: 1 1 0; min-width: 96px; }

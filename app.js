@@ -301,7 +301,7 @@ const Music = (() => {
     container.replaceChildren(frag);
   };
 
-  return { isChord, clean, fromSolfege, pitch, flatsFor, noteName, chordsIn, detectKey, transposeChord, transposeLyrics, plainText, parseSection, isNote, setSectionNote, renderLyrics };
+  return { isChord, clean, fromSolfege, pitch, flatsFor, noteName, chordsIn, detectKey, transposeChord, transposeLyrics, plainText, parseLine, parseSection, isNote, setSectionNote, renderLyrics };
 })();
 
 /* ================= Karar (başlangıç tonu) ================= */
@@ -3883,7 +3883,7 @@ const Stage = (() => {
 
   const forget = (ids) => ids.forEach((id) => offsets.delete(id));
 
-  return { init, open, close, follow, refresh, forget, syncTone, get currentId() { return currentId; } };
+  return { init, open, close, follow, refresh, forget, syncTone, get currentId() { return currentId; }, get offset() { return offset(); } };
 })();
 
 /* ================= BulkPicker (listeye toplu şarkı ekle/çıkar) ================= */
@@ -4363,7 +4363,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 60; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 61; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
