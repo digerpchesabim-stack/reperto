@@ -89,15 +89,25 @@ const Exporter = (() => {
   };
 
   /* ---------- Sayfa çizimi ---------- */
+  const GUTTER = Math.round(8 * DPI / 25.4);
+  let scratch; // deneme çizimleri için ortak tuval
+  const scratchCanvas = () => {
+    if (!scratch) { scratch = document.createElement('canvas'); scratch.width = W; scratch.height = H; }
+    return scratch;
+  };
+
   class Doc {
-    constructor(sizePt) {
+    // dry: yalnızca sayfa sayısını bulmak için çizer (tek ortak tuval, bellek harcamaz)
+    constructor(sizePt, cols = 1, dry = false) {
       this.px = sizePt * PT;
+      this.cols = cols;
+      this.dry = dry;
       this.pages = [];
       this.newPage();
     }
 
     newPage() {
-      const canvas = document.createElement('canvas');
+      const canvas = this.dry ? scratchCanvas() : document.createElement('canvas');
       canvas.width = W;
       canvas.height = H;
       const ctx = canvas.getContext('2d');
@@ -106,14 +116,43 @@ const Exporter = (() => {
       ctx.textBaseline = 'alphabetic';
       this.canvas = canvas;
       this.ctx = ctx;
+      this.top = MARGIN;
       this.y = MARGIN;
+      this.col = 0;
+      this.x0 = MARGIN;
+      this.maxW = W - 2 * MARGIN;
+      if (this.colW) this.useColumns();
       this.pages.push(canvas);
     }
 
-    get empty() { return this.y === MARGIN; }
+    // Başlıktan sonra gövdeyi iki sütuna böler
+    startColumns() {
+      if (this.cols < 2) return;
+      this.colW = Math.floor((W - 2 * MARGIN - GUTTER) / 2);
+      this.top = this.y;
+      this.useColumns();
+    }
+
+    useColumns() {
+      this.maxW = this.colW;
+      this.x0 = MARGIN + this.col * (this.colW + GUTTER);
+    }
+
+    get empty() { return this.y === this.top; }
 
     ensure(height) {
-      if (this.y + height > H - MARGIN - FOOT && !this.empty) this.newPage();
+      if (this.y + height <= H - MARGIN - FOOT || this.empty) return;
+      if (this.colW && this.col === 0) {
+        this.col = 1;
+        this.y = this.top;
+        this.useColumns();
+        return;
+      }
+      const wasColumns = Boolean(this.colW);
+      const top = this.top;
+      this.newPage();
+      if (wasColumns) { this.top = MARGIN; this.y = MARGIN; }
+      else this.top = top;
     }
 
     font(style, size) { this.ctx.font = `${style} ${size}px ${FONT}`; }
@@ -163,47 +202,60 @@ const Exporter = (() => {
       this.y += px * 0.55;
       const text = [block.label, block.note && `(${block.note})`].filter(Boolean).join('  ');
       if (!text) return;
-      this.font(block.kind === 'chorus' ? 'bold' : block.kind === 'verse' ? '' : 'bold', px * 0.85);
+      this.font(block.kind === 'verse' ? '' : 'bold', px * 0.85);
       this.ctx.fillStyle = block.kind === 'chorus' ? '#000' : '#555';
-      this.ctx.fillText(text, MARGIN, this.y + px * 0.85);
+      this.ctx.fillText(text, this.x0, this.y + px * 0.85);
       this.y += px * 1.3;
     }
 
-    // Akorlu ya da akorsuz bir söz satırını genişliğe sığdırıp çizer
+    // Akorlu ya da akorsuz bir söz satırını çizer; uzun satır küçülerek tek satıra sığar
     line(block) {
-      const { px } = this;
-      const gap = px * 0.3;
-      const maxW = W - 2 * MARGIN;
-      const lyricFont = `${px}px ${FONT}`;
-      const chordFont = `bold ${px}px ${FONT}`;
+      const { px, maxW } = this;
+      const measure = this.ctx;
       const rowH = block.hasChord ? px * 2.55 : px * 1.4;
+      const MIN_SCALE = 0.6; // bundan fazla küçülmesi gerekiyorsa satır bölünür
 
-      // Kelimeleri ölç
-      const { ctx: measure } = this;
-      const tokens = block.items.map((item) => {
-        if (item.space) {
-          measure.font = lyricFont;
-          return { space: true, w: measure.measureText(' ').width * Math.min(item.space.length, 3) };
-        }
-        let w = 0;
-        const segs = item.word.map((seg) => {
-          measure.font = lyricFont;
-          const tw = measure.measureText(seg.text).width;
-          let cw = 0;
-          if (seg.chord) { measure.font = chordFont; cw = measure.measureText(seg.chord).width + gap; }
-          const sw = Math.max(tw, cw);
-          const out = { ...seg, x: w, w: sw };
-          w += sw;
-          return out;
+      const layout = (scale) => {
+        const size = px * scale;
+        const gap = size * 0.3;
+        const lyricFont = `${size}px ${FONT}`;
+        const chordFont = `bold ${size}px ${FONT}`;
+        let total = 0;
+        const tokens = block.items.map((item) => {
+          if (item.space) {
+            measure.font = lyricFont;
+            const w = measure.measureText(' ').width * Math.min(item.space.length, 3);
+            total += w;
+            return { space: true, w };
+          }
+          let w = 0;
+          const segs = item.word.map((seg) => {
+            measure.font = lyricFont;
+            const tw = measure.measureText(seg.text).width;
+            let cw = 0;
+            if (seg.chord) { measure.font = chordFont; cw = measure.measureText(seg.chord).width + gap; }
+            const sw = Math.max(tw, cw);
+            const out = { ...seg, x: w, w: sw };
+            w += sw;
+            return out;
+          });
+          total += w;
+          return { segs, w };
         });
-        return { segs, w };
-      });
+        return { tokens, total, size, lyricFont, chordFont };
+      };
 
-      // Satırlara böl
+      let lay = layout(1);
+      if (lay.total > maxW) {
+        const scale = Math.max(MIN_SCALE, maxW / lay.total * 0.995);
+        lay = layout(scale);
+      }
+
+      // Hâlâ sığmıyorsa kelime sınırından satırlara böl
       const rows = [];
       let row = [];
       let x = 0;
-      tokens.forEach((token) => {
+      lay.tokens.forEach((token) => {
         if (token.space) { if (row.length) { row.push({ ...token, x }); x += token.w; } return; }
         if (x + token.w > maxW && row.length) { rows.push(row); row = []; x = 0; }
         row.push({ ...token, x });
@@ -218,14 +270,14 @@ const Exporter = (() => {
         items.forEach((token) => {
           if (token.space) return;
           token.segs.forEach((seg) => {
-            const sx = MARGIN + token.x + seg.x;
+            const sx = this.x0 + token.x + seg.x;
             if (seg.chord) {
-              ctx.font = chordFont;
+              ctx.font = lay.chordFont;
               ctx.fillStyle = '#000';
               ctx.fillText(seg.chord, sx, this.y + px * 1.05);
             }
             if (seg.text) {
-              ctx.font = lyricFont;
+              ctx.font = lay.lyricFont;
               ctx.fillStyle = '#222';
               ctx.fillText(seg.text, sx, this.y + (block.hasChord ? px * 2.2 : px * 1.05));
             }
@@ -239,12 +291,13 @@ const Exporter = (() => {
       this.ensure(this.px * 1.6);
       this.font('italic', this.px * 0.9);
       this.ctx.fillStyle = '#555';
-      this.ctx.fillText(`(${block.text})`, MARGIN, this.y + this.px);
+      this.ctx.fillText(`(${block.text})`, this.x0, this.y + this.px);
       this.y += this.px * 1.5;
     }
 
     song(model) {
       this.header(model);
+      this.startColumns();
       if (!model.blocks.some((b) => b.type === 'line')) { this.paragraph('(Söz yok)', 'italic', this.px, '#777', 0); return; }
       model.blocks.forEach((block) => {
         if (block.type === 'section') this.section(block);
@@ -277,19 +330,32 @@ const Exporter = (() => {
         this.y += px * 1.9;
       });
     }
-
-    footers(label) {
-      const total = this.pages.length;
-      this.pages.forEach((canvas, i) => {
-        const ctx = canvas.getContext('2d');
-        ctx.font = `${this.px * 0.7}px ${FONT}`;
-        ctx.fillStyle = '#999';
-        ctx.textAlign = 'center';
-        ctx.fillText(`${label}  ·  ${i + 1} / ${total}`, W / 2, H - MARGIN * 0.55);
-        ctx.textAlign = 'left';
-      });
-    }
   }
+
+  const footers = (pages, label) => {
+    const total = pages.length;
+    pages.forEach((canvas, i) => {
+      const ctx = canvas.getContext('2d');
+      ctx.font = `${8 * PT}px ${FONT}`;
+      ctx.fillStyle = '#999';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${label}  ·  ${i + 1} / ${total}`, W / 2, H - MARGIN * 0.55);
+      ctx.textAlign = 'left';
+    });
+  };
+
+  /* Bir şarkı tek sayfaya sığmalı: önce yazı boyutu küçültülür (en çok 9 punto),
+     olmazsa iki sütuna geçilir; en son çare olarak sayfa sayısı artar. */
+  const fitSong = (model, sizePt) => {
+    const fits = (pt, cols) => { const d = new Doc(pt, cols, true); d.song(model); return d.pages.length === 1; };
+    let best = null;
+    for (let pt = sizePt; pt >= 9 && !best; pt -= 0.5) if (fits(pt, 1)) best = { pt, cols: 1 };
+    for (let pt = sizePt; pt >= 7 && !best; pt -= 0.5) if (fits(pt, 2)) best = { pt, cols: 2 };
+    if (!best) best = { pt: 9, cols: 1 };
+    const doc = new Doc(best.pt, best.cols);
+    doc.song(model);
+    return { doc, ...best };
+  };
 
   /* ---------- Basit PDF yazıcı (her sayfa bir JPEG) ---------- */
   const toJpeg = (canvas) => new Promise((resolve, reject) => {
@@ -443,9 +509,8 @@ const Exporter = (() => {
       list: false,
       onGo: async (opts, status) => {
         status('Hazırlanıyor…');
-        const doc = new Doc(SIZES[opts.size]);
-        doc.song(modelOf(song, steps, { chords: opts.chords }));
-        doc.footers('Repertone');
+        const { doc } = fitSong(modelOf(song, steps, { chords: opts.chords }), SIZES[opts.size]);
+        footers(doc.pages, 'Repertone');
         await deliver(await buildPdf(doc.pages, song.title), fileName(song.title));
       },
     });
@@ -457,26 +522,26 @@ const Exporter = (() => {
     if (!songs.length) { toast('Listede şarkı yok'); return; }
     open({
       title: 'Listeyi PDF indir',
-      info: `"${name}" · ${songs.length} şarkı, listedeki sırayla. Her şarkı kendi kayıtlı tonuyla yazılır.`,
+      info: `"${name}" · ${songs.length} şarkı, listedeki sırayla. Her şarkı tek sayfaya sığar (gerekirse yazı otomatik küçülür). Kendi kayıtlı tonuyla yazılır.`,
       list: true,
       onGo: async (opts, status) => {
-        const doc = new Doc(SIZES[opts.size]);
         if (opts.kind === 'names') {
           status('Hazırlanıyor…');
+          const doc = new Doc(SIZES[opts.size]);
           doc.index(name, songs, `${songs.length} şarkı`);
-          doc.footers(name);
+          footers(doc.pages, name);
           await deliver(await buildPdf(doc.pages, name), fileName(`${name} - şarkı listesi`));
           return;
         }
+        const pages = [];
         for (let i = 0; i < songs.length; i += 1) {
           status(`Şarkı ${i + 1} / ${songs.length}`);
-          if (i) doc.newPage();
-          doc.song(modelOf(songs[i], 0, { chords: opts.chords }, i + 1));
+          pages.push(...fitSong(modelOf(songs[i], 0, { chords: opts.chords }, i + 1), SIZES[opts.size]).doc.pages);
           await pause();
         }
-        doc.footers(name);
+        footers(pages, name);
         status('PDF oluşturuluyor…');
-        await deliver(await buildPdf(doc.pages, name), fileName(`${name} - tüm şarkılar`));
+        await deliver(await buildPdf(pages, name), fileName(`${name} - tüm şarkılar`));
       },
     });
   };
