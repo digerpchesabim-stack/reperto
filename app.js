@@ -1525,7 +1525,26 @@ const Library = (() => {
   // Tümü'nde aynı şarkının kopyaları tek sayılır (satırlar da öyle gösteriliyor)
   const countOf = (name) => (name ? Store.list(name).length : new Set(Store.list('').map(Util.twinKey)).size);
 
+  /* Son kullanılan liste alan başına hatırlanır; uygulama o listeyle açılır */
+  const LAST = 'repertone_lastlist';
+  const wsKey = () => Store.ws || 'p';
+  const lastLists = () => { try { return JSON.parse(localStorage.getItem(LAST)) || {}; } catch { return {}; } };
+  let restored = null; // listesi geri yüklenen (ya da kullanıcının kendi seçtiği) alan
+  const remember = () => {
+    restored = wsKey();
+    if (artist) return;
+    try { const all = lastLists(); all[wsKey()] = category; localStorage.setItem(LAST, JSON.stringify(all)); } catch { /* dolu */ }
+  };
+  const restoreList = () => {
+    if (restored === wsKey()) return;
+    const saved = lastLists()[wsKey()];
+    if (saved && Store.lists.includes(saved) && !artist) { category = saved; restored = wsKey(); }
+    else if (!saved) restored = wsKey();
+    // kayıtlı liste henüz yüklenmediyse (grup eşitlemesi) sonraki çizimde yeniden denenir
+  };
+
   const renderChips = () => {
+    restoreList();
     if (category && !Store.lists.includes(category)) category = '';
     const button = $('listPick');
     button.replaceChildren(
@@ -1539,6 +1558,7 @@ const Library = (() => {
   const choose = (name) => {
     category = name;
     artist = '';
+    remember();
     reordering = false;
     $('listDialog').close();
     render();
@@ -1550,6 +1570,7 @@ const Library = (() => {
     if (!name) return;
     $('listDialog').close();
     category = name;
+    remember();
     reordering = false;
     render();
     if (Store.lists.length > count) BulkPicker.open(name);
@@ -1574,7 +1595,7 @@ const Library = (() => {
           const only = Store.snapshot.songs.filter((x) => x.categories.length === 1 && x.categories[0] === name).length;
           if (!confirm(`"${name}" listesi ve içindeki ${only} şarkı silinecek (başka listede de olan şarkılar kalır; silinenler 30 gün kutuda durur). Emin misin?`)) return;
           Store.removeCategory(name, true);
-          if (category === name) category = '';
+          if (category === name) { category = ''; remember(); }
           render();
           renderListDialog();
         };
@@ -2150,6 +2171,7 @@ const Library = (() => {
   /* Sahneden listeye dönüş: arama ve ton filtresi kalkar, gelinen şarkı ekrana getirilir */
   const goTo = (name) => {
     category = name;
+    remember();
     reordering = false;
     tone = null;
     tonesOpen = false;
@@ -4462,7 +4484,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 66; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 67; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
