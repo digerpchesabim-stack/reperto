@@ -737,9 +737,12 @@ const Sync = (() => {
     const msg = await readLive(t);
     if (!msg || !alive(t) || t.follow === false || !Store.settings.live) return;
     r.liveSeen = doc.iv;
-    if (msg.uid === backend?.uid || msg.end || msg.hb || !msg.id) return;
+    // Deneme anahtarı açıksa aynı hesabın öbür cihazı da izler (yönetici olan cihaz kendini izlemez)
+    let selfTest = false;
+    try { selfTest = localStorage.getItem('repertone_selftest') === '1'; } catch { /* yok */ }
+    if ((msg.uid === backend?.uid && (!selfTest || conducting)) || msg.end || msg.hb || !msg.id) return;
     const fresh = Date.now() - doc.updatedAt < PLAY_FRESH;
-    Stage.follow(t.ids?.[msg.id] || String(msg.id), fresh ? msg.play : undefined, fresh ? msg.pos : undefined);
+    Stage.follow(t.ids?.[msg.id] || String(msg.id), fresh ? msg.play : undefined, fresh ? msg.pos : undefined, fresh ? msg.v : undefined);
   };
 
   /* ---- Bağlantı ---- */
@@ -1388,11 +1391,11 @@ const Sync = (() => {
   };
 
   const onSong = (id) => { now = { id, play: false }; broadcast(400); };
-  const onPlay = (id, play) => { now = { id, play, pos: now.id === id ? now.pos : undefined }; broadcast(50); };
+  const onPlay = (id, play) => { now = { id, play, pos: now.id === id ? now.pos : undefined, v: play ? (now.id === id ? now.v : 0) : 0 }; broadcast(50); };
   // En üstteki satır: [sıra, satır içindeki pay]
-  const onScroll = (id, pos) => {
-    if (now.id === id && String(now.pos) === String(pos)) return;
-    now = { id, play: now.id === id && now.play, pos };
+  const onScroll = (id, pos, v) => {
+    if (now.id === id && String(now.pos) === String(pos) && now.v === v) return;
+    now = { id, play: now.id === id && now.play, pos, v };
     broadcast(50);
   };
 
