@@ -546,11 +546,25 @@ const Exporter = (() => {
     });
   };
 
+  // YouTube adresini kısaltır (aynı videoya gider); başka siteler olduğu gibi kalır
+  const shortLink = (href) => {
+    try {
+      const u = new URL(href);
+      const host = u.hostname.replace(/^(www|m)\./, '');
+      let id = '';
+      if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+      else if (host === 'youtube.com') id = u.pathname === '/watch' ? u.searchParams.get('v') : (u.pathname.match(/^\/(?:shorts|live|embed)\/([\w-]{6,})/) || [])[1];
+      if (!id || !/^[\w-]{6,}$/.test(id)) return href;
+      const t = u.searchParams.get('t') || u.searchParams.get('start');
+      return `https://youtu.be/${id}${t && /^\d+s?$/.test(t) ? `?t=${t}` : ''}`;
+    } catch { return href; }
+  };
+
   const shareList = (name) => {
     if (!name) { toast('Önce bir liste seç'); return; }
     const songs = Store.list(name);
     if (!songs.length) { toast('Listede şarkı yok'); return; }
-    const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}${s.referenceUrl ? `\n${s.referenceUrl}` : ''}`);
+    const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}${s.referenceUrl ? `\n▶ ${shortLink(s.referenceUrl)}` : ''}`);
     const text = `${name}\n${lines.join('\n')}`;
     const a = document.createElement('a');
     a.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
