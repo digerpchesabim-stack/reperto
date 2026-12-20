@@ -1623,6 +1623,22 @@ const Library = (() => {
     return { snippet: (line || '').trim() };
   };
 
+  /* Arama sırası: tam başlık > başlık o kelimeyle başlıyor > başlıkta ayrı kelime > başlıkta geçiyor > sanatçı > söz.
+     Aynı öncelikte olanlar kendi sırasını korur. */
+  const relevance = (song, query) => {
+    const title = fold(song.title).replace(/[^a-z0-9]+/g, ' ').trim();
+    const q = query.replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (q && title) {
+      if (title === q) return 0;
+      if (title.startsWith(q)) return 1;
+      if (` ${title} `.includes(` ${q} `) || title.split(' ').some((w) => w.startsWith(q))) return 2;
+      if (title.includes(q)) return 3;
+    }
+    if (fold(song.title).includes(query)) return 3;
+    if (fold(song.artist).includes(query)) return 4;
+    return 5;
+  };
+
   /* ---- Şarkı menüsü: uzun basma ---- */
   let listHeld = false;
   let menuId = null;
@@ -2152,6 +2168,7 @@ const Library = (() => {
       const hit = match(song, query);
       if (hit) hits.push({ song, snippet: hit.snippet });
     });
+    if (query && !reordering) hits.sort((a, b) => relevance(a.song, query) - relevance(b.song, query));
     renderTones(hits.map((h) => h.song));
     renderArtistBar(query);
     const cards = reordering
@@ -4484,7 +4501,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 69; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 70; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
