@@ -546,12 +546,28 @@ const Exporter = (() => {
     });
   };
 
+  const shareList = (name) => {
+    if (!name) { toast('Önce bir liste seç'); return; }
+    const songs = Store.list(name);
+    if (!songs.length) { toast('Listede şarkı yok'); return; }
+    const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}`);
+    const text = `${name}\n${lines.join('\n')}`;
+    const a = document.createElement('a');
+    a.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
   const init = () => {
+    $('btnWaList').onclick = () => shareList(Library.category);
     $('btnPrint').onclick = () => openSong(Stage.currentId, Stage.offset);
     $('btnPrintList').onclick = () => openList(Library.category);
   };
 
-  return { init, openSong, openList };
+  return { init, openSong, openList, shareList };
 })();
 
 window.addEventListener('DOMContentLoaded', () => Exporter.init());
