@@ -1252,3 +1252,7 @@ body.live .live-bar:not([hidden]) { display: flex; }
 body.live #updateBar { display: none !important; }
 #waDialog .seg { flex-direction: column; align-items: stretch; }
 #waDialog .seg .btn { flex: none; width: 100%; }
+
+/* Kartta YouTube linki: kırmızı simge */
+.listen.yt .i { color: #ff2d2d; }
+.listen.yt { font-weight: 600; }

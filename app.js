@@ -2060,12 +2060,13 @@ const Library = (() => {
       swipe(li, slide, btn, song);
     }
     if (song.referenceUrl) {
-      const link = el('a', 'btn listen');
+      const yt = /^(www\.|m\.|music\.)?(youtube\.com|youtu\.be)$/i.test(new URL(song.referenceUrl).hostname);
+      const link = el('a', 'btn listen' + (yt ? ' yt' : ''));
       link.href = song.referenceUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.setAttribute('aria-label', `${song.title}: dinle`);
-      link.append(UI.icon('headphones'), 'Dinle');
+      link.append(UI.icon(yt ? 'youtube' : 'headphones'), yt ? 'YouTube' : 'Dinle');
       slide.append(link);
     }
     return li;
@@ -4501,7 +4502,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 74; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 75; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
