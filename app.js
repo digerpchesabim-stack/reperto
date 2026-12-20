@@ -4143,7 +4143,7 @@ const Workspace = (() => {
 
   const choose = (id) => {
     Store.setWs(id);
-    try { sessionStorage.setItem(SEEN, '1'); } catch { /* yok */ }
+    try { localStorage.setItem(SEEN, '1'); } catch { /* yok */ }
     $('wsDialog').close();
     renderButton();
     Library.render();
@@ -4204,12 +4204,13 @@ const Workspace = (() => {
     if (!$('wsDialog').open) { $('wsDialog').showModal(); document.activeElement?.blur?.(); }
   };
 
-  // Açılışta: grubu olan kişi bir kez alanını seçer
+  // Alan seçimi cihazda hatırlanır: seçim ekranı yalnızca ilk kez gelir, sonra son seçilen alanla açılır
+  // (alan değiştirmek için sağ üstteki profil dairesi)
   const start = () => {
     if (!items().some((i) => i.id === Store.ws)) { Store.setWs(''); Library.render(); }
     renderButton();
     let seen = false;
-    try { seen = sessionStorage.getItem(SEEN) === '1'; } catch { /* yok */ }
+    try { seen = localStorage.getItem(SEEN) === '1'; } catch { /* yok */ }
     if (!seen && groups().length) open();
   };
 
@@ -4222,7 +4223,7 @@ const Workspace = (() => {
     document.querySelectorAll('.set-sec').forEach((d) => d.addEventListener('toggle', () => {
       if (d.open && !window.__noAccordion) document.querySelectorAll('.set-sec').forEach((o) => { if (o !== d) o.open = false; });
     }));
-    $('wsClose').onclick = () => { try { sessionStorage.setItem(SEEN, '1'); } catch { /* yok */ } $('wsDialog').close(); };
+    $('wsClose').onclick = () => { try { localStorage.setItem(SEEN, '1'); } catch { /* yok */ } $('wsDialog').close(); };
     $('wsEmoji').oninput = () => { draft.emoji = $('wsEmoji').value.trim(); showDraft(); };
     $('wsFile').onchange = async () => {
       const f = $('wsFile').files[0];
@@ -4372,7 +4373,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 64; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 65; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
