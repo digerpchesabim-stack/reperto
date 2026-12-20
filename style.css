@@ -1256,3 +1256,29 @@ body.live #updateBar { display: none !important; }
 /* Kartta YouTube linki: kırmızı simge */
 .listen.yt .i { color: #ff2d2d; }
 .listen.yt { font-weight: 600; }
+
+/* ---------- Liste içi başlıklar ve bölüm renkleri ---------- */
+.sec-rose { --sec: 232, 148, 168; }
+.sec-peach { --sec: 240, 168, 120; }
+.sec-sun { --sec: 226, 196, 92; }
+.sec-green { --sec: 136, 194, 118; }
+.sec-teal { --sec: 98, 188, 182; }
+.sec-blue { --sec: 118, 158, 230; }
+.sec-purple { --sec: 166, 138, 220; }
+.sec-gray { --sec: 160, 160, 172; }
+.song-item[class*="sec-"]:not(.head-row)::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 4px; background: rgb(var(--sec)); z-index: 1; pointer-events: none; }
+.song-item[class*="sec-"]:not(.head-row) .card { padding-left: 20px; }
+.head-row:not([class*="sec-"]) { --sec: 160, 160, 172; }
+.head-row { margin-top: 8px; }
+.head-row .card.head-card { display: flex; align-items: center; gap: 10px; min-height: 48px; text-align: left; background: rgba(var(--sec), .16); border: 1px solid rgba(var(--sec), .42); }
+.head-row.view .card.head-card { width: 100%; }
+.head-row .card-title { flex: 1; min-width: 0; font-weight: 700; letter-spacing: .01em; overflow-wrap: anywhere; }
+.head-row:not([class*="sec-"]) .head-dot { display: none; }
+.head-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: rgb(var(--sec)); }
+.head-count, .head-chev, .head-edit { flex: none; color: var(--text-muted); font-size: .8rem; }
+.head-chev { font-size: 1rem; }
+.song-item.reorder.head-row > .card-num { min-width: 1.8em; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatch { width: 40px; height: 40px; border-radius: 50%; border: 2px solid transparent; background: rgb(var(--sec)); padding: 0; cursor: pointer; }
+.swatch.none { background: var(--bg-surface); border-color: var(--border-color); color: var(--text-muted); }
+.swatch[aria-pressed="true"] { border-color: var(--text-main, #fff); box-shadow: 0 0 0 2px var(--accent-primary); }

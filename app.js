@@ -1005,14 +1005,39 @@ const Store = (() => {
 
   /* Liste sıraları: { listeAdı: [şarkı id] }. Yalnızca o listedeki şarkılar kalır.
      Prototipsiz nesne: "constructor" gibi liste adları sorun çıkarmasın */
+  /* Liste içi başlık: sıra dizisinde şarkı id'leri arasında duran özel bir giriş
+     "~h~<id>~<renk>~<başlık>". Diziyle birlikte eşitlenir; şarkı listelerinde görünmez. */
+  const HEAD_COLORS = ['rose', 'peach', 'sun', 'green', 'teal', 'blue', 'purple', 'gray'];
+  const HEAD_RE = /^~h~([a-z0-9]{3,12})~([a-z]*)~([\s\S]*)$/;
+  const isHead = (id) => typeof id === 'string' && HEAD_RE.test(id);
+  const parseHead = (key) => {
+    const m = HEAD_RE.exec(key);
+    return m ? { key, id: m[1], color: HEAD_COLORS.includes(m[2]) ? m[2] : '', title: m[3] } : null;
+  };
+  const headKey = (id, color, title) => {
+    const clean = String(title).replace(/\s+/g, ' ').trim().slice(0, 40);
+    return `~h~${id}~${HEAD_COLORS.includes(color) ? color : ''}~${clean || 'Başlık'}`;
+  };
+  // Aynı başlık iki cihazda düzenlenirse ikisi birden kalmasın: ilk görülen geçerli
+  const dedupeHeads = (ids) => {
+    const seen = new Set();
+    return ids.filter((id) => {
+      if (!isHead(id)) return true;
+      const k = parseHead(id).id;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
+
   const cleanOrders = (raw, songs) => {
     const orders = Object.create(null);
     if (!raw || typeof raw !== 'object') return orders;
     Object.keys(raw).forEach((name) => {
       if (!Array.isArray(raw[name])) return;
       const members = new Set(songs.filter((s) => s.categories.includes(name)).map((s) => s.id));
-      const ids = [...new Set(raw[name])].filter((id) => members.has(id));
-      if (ids.length) orders[name] = ids;
+      const ids = dedupeHeads([...new Set(raw[name])].filter((id) => members.has(id) || isHead(id)));
+      if (ids.some((id) => members.has(id))) orders[name] = ids;
     });
     return orders;
   };
@@ -1146,18 +1171,53 @@ const Store = (() => {
     Object.keys(data.orders).forEach((name) => {
       const members = data.songs.filter((s) => s.categories.includes(name));
       const ids = new Set(members.map((s) => s.id));
-      const kept = data.orders[name].filter((id) => ids.has(id));
+      const kept = dedupeHeads(data.orders[name].filter((id) => ids.has(id) || isHead(id)));
       const have = new Set(kept);
       const next = [...kept, ...members.filter((s) => !have.has(s.id)).sort(byTitle).map((s) => s.id)];
-      if (next.length) data.orders[name] = next; else delete data.orders[name];
+      if (next.some((id) => !isHead(id))) data.orders[name] = next; else delete data.orders[name];
     });
   };
 
+  // Şarkı ve başlık satırları sırayla: { song } ya da { head }. Başlık yoksa yalnız şarkılar
+  const rows = (category) => {
+    const songs = list(category);
+    const order = category && data.orders[category];
+    if (!order || !order.some(isHead)) return songs.map((song) => ({ song }));
+    const byId = new Map(songs.map((s) => [s.id, s]));
+    const out = [];
+    order.forEach((id) => {
+      if (isHead(id)) out.push({ head: parseHead(id) });
+      else if (byId.has(id)) { out.push({ song: byId.get(id) }); byId.delete(id); }
+    });
+    byId.forEach((song) => out.push({ song }));
+    return out;
+  };
+  const rowKeys = (category) => rows(category).map((r) => (r.head ? r.head.key : r.song.id));
+
+  // orderedIds: şarkı id'leri ve başlık anahtarları karışık
   const setOrder = (category, orderedIds) => {
     data.orders[category] = [...new Set(orderedIds)];
     syncOrders();
     save();
   };
+
+  // Başlık ekle: beforeId (şarkı id'si ya da başlık anahtarı) önüne; verilmezse en üste
+  const addHead = (category, { title, color = '', beforeId = null }) => {
+    const keys = rowKeys(category);
+    const key = headKey(Math.random().toString(36).slice(2, 10) || 'h1abc', color, title);
+    const at = beforeId ? keys.indexOf(beforeId) : 0;
+    keys.splice(at < 0 ? 0 : at, 0, key);
+    setOrder(category, keys);
+    return key;
+  };
+  const editHead = (category, key, { title, color }) => {
+    const old = parseHead(key);
+    if (!old) return key;
+    const next = headKey(old.id, color ?? old.color, title ?? old.title);
+    setOrder(category, rowKeys(category).map((k) => (k === key ? next : k)));
+    return next;
+  };
+  const removeHead = (category, key) => setOrder(category, rowKeys(category).filter((k) => k !== key));
 
   // Toplu ekleme/çıkarma. updatedAt değişmez: birleştirmede söz düzeltmesini ezmesin
   const setCategorySongs = (category, selectedIds) => {
@@ -1172,8 +1232,9 @@ const Store = (() => {
     });
     if (!changed) return false;
     const had = new Set(before);
+    const rowsBefore = data.orders[category] ? data.orders[category] : before;
     data.orders[category] = [
-      ...before.filter((id) => selected.has(id)),
+      ...rowsBefore.filter((id) => isHead(id) || selected.has(id)),
       ...list('').filter((s) => selected.has(s.id) && !had.has(s.id)).map((s) => s.id),
     ];
     syncOrders();
@@ -1339,7 +1400,7 @@ const Store = (() => {
     data.categories = unique([...data.categories, ...incoming.categories]);
     Object.keys(incoming.wsOf || {}).forEach((n) => { if (data.wsOf[n] === undefined) data.wsOf[n] = incoming.wsOf[n]; });
     mineBefore.forEach((before, name) => {
-      const theirs = incoming.orders[name].map((id) => ids.get(id)).filter(Boolean);
+      const theirs = incoming.orders[name].map((id) => (isHead(id) ? id : ids.get(id))).filter(Boolean);
       data.orders[name] = [...new Set([...(data.orders[name] || before), ...theirs])];
     });
     syncOrders();
@@ -1488,7 +1549,7 @@ const Store = (() => {
 
   return {
     onChange: null, syncTeamLibrary, restore, adopt, planCopy, applyCopy, findDuplicates, exportAll,
-    KEY, MAX_LYRICS, load, save, get, pruneImages, list, setOrder, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
+    KEY, MAX_LYRICS, load, save, get, pruneImages, list, rows, rowKeys, setOrder, addHead, editHead, removeHead, isHead, parseHead, HEAD_COLORS, setCategorySongs, upsert, setPlays, remove, addCategory, removeCategory, merge, replace, parseData,
     get categories() { return data.categories; },
     get lists() { return data.categories.filter((c) => inWs(c)); },
     get ws() { return current; },
@@ -1730,7 +1791,7 @@ const Library = (() => {
   const listIds = () => [...$('songList').children].map((li) => li.dataset.id);
 
   const shift = (id, dir) => {
-    const ids = Store.list(category).map((s) => s.id);
+    const ids = Store.rowKeys(category);
     const from = ids.indexOf(id);
     const to = from + dir;
     if (from < 0 || to < 0 || to >= ids.length) return;
@@ -1750,7 +1811,12 @@ const Library = (() => {
     const middle = (node) => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
     while (item.previousElementSibling && y < middle(item.previousElementSibling)) item.after(item.previousElementSibling);
     while (item.nextElementSibling && y > middle(item.nextElementSibling)) item.before(item.nextElementSibling);
-    [...$('songList').children].forEach((li, i) => { li.querySelector('.card-num').textContent = `${i + 1}.`; });
+    let n = 0;
+    [...$('songList').children].forEach((li) => {
+      if (li.classList.contains('head-row')) { n = 0; return; }
+      const num = li.querySelector('.card-num');
+      if (num) num.textContent = `${++n}.`;
+    });
   };
 
   // Ekranın üst/alt kenarında sayfa kendiliğinden kayar
@@ -1795,7 +1861,7 @@ const Library = (() => {
     drag.frame = requestAnimationFrame(dragScroll);
   };
 
-  const reorderItem = (song, index, total) => {
+  const reorderItem = (song, index, total, number) => {
     const li = el('li', 'song-item reorder');
     li.dataset.id = song.id;
     const body = el('div', 'card');
@@ -1814,7 +1880,7 @@ const Library = (() => {
     handle.setAttribute('aria-hidden', 'true'); // klavye ve ekran okuyucu ↑ ↓ kullanır
     handle.addEventListener('pointerdown', (e) => dragStart(e, li));
     handle.addEventListener('contextmenu', (e) => e.preventDefault());
-    const num = el('span', 'card-num', `${index + 1}.`);
+    const num = el('span', 'card-num', `${number}.`);
     num.setAttribute('role', 'button');
     num.tabIndex = 0;
     num.setAttribute('aria-label', `${song.title}: taşıma menüsü`);
@@ -1840,15 +1906,128 @@ const Library = (() => {
     return li;
   };
 
+  /* ---- Liste içi başlıklar ---- */
+  const COLOR_NAMES = { rose: 'Pembe', peach: 'Şeftali', sun: 'Sarı', green: 'Yeşil', teal: 'Turkuaz', blue: 'Mavi', purple: 'Mor', gray: 'Gri' };
+  const FOLD_KEY = 'repertone_fold';
+  const folds = () => { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch { return {}; } };
+  const isFolded = (head) => Boolean(folds()[`${category}|${head.id}`]);
+  const toggleFold = (head) => {
+    const all = folds();
+    const k = `${category}|${head.id}`;
+    if (all[k]) delete all[k]; else all[k] = 1;
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(all)); } catch { /* depolama kapalı */ }
+  };
+
+  let headDialog = null;
+  const openHeadDialog = ({ title = '', color = '', onSave, onDelete }) => {
+    if (!headDialog) {
+      headDialog = document.createElement('dialog');
+      headDialog.id = 'headDialog';
+      headDialog.innerHTML = `
+        <header class="dlg-head"><h3 id="hdTitle">Başlık</h3>
+          <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+        <div class="dlg-body">
+          <label>Başlık adı<input id="hdName" maxlength="40" autocomplete="off" placeholder="Örn. Slow, Hareketli"></label>
+          <fieldset><legend>Renk (isteğe bağlı)</legend><div id="hdColors" class="swatches"></div></fieldset>
+        </div>
+        <footer class="dlg-foot">
+          <button type="button" id="hdDelete" class="btn danger">Başlığı sil</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-close>Vazgeç</button>
+          <button type="button" id="hdSave" class="btn accent">Kaydet</button>
+        </footer>`;
+      document.body.append(headDialog);
+      headDialog.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => headDialog.close(); });
+    }
+    let picked = color;
+    const paint = () => $('hdColors').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.c === picked)));
+    $('hdColors').replaceChildren(...['', ...Store.HEAD_COLORS].map((c) => {
+      const b = el('button', `swatch${c ? ` sec-${c}` : ' none'}`, c ? '' : '✕');
+      b.type = 'button';
+      b.dataset.c = c;
+      b.setAttribute('aria-label', c ? COLOR_NAMES[c] : 'Renksiz');
+      b.onclick = () => { picked = c; paint(); };
+      return b;
+    }));
+    paint();
+    $('hdTitle').textContent = onDelete ? 'Başlığı düzenle' : 'Yeni başlık';
+    $('hdName').value = title;
+    $('hdDelete').hidden = !onDelete;
+    $('hdDelete').onclick = () => { headDialog.close(); onDelete(); };
+    const save = () => {
+      const name = $('hdName').value.trim();
+      if (!name) { toast('Başlık adı yaz'); $('hdName').focus(); return; }
+      headDialog.close();
+      onSave(name, picked);
+    };
+    $('hdSave').onclick = save;
+    $('hdName').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+    headDialog.showModal();
+    $('hdName').focus();
+  };
+
+  const editHeadDialog = (head) => openHeadDialog({
+    title: head.title,
+    color: head.color,
+    onSave: (title, color) => { Store.editHead(category, head.key, { title, color }); renderList(); },
+    onDelete: () => { Store.removeHead(category, head.key); renderList(); },
+  });
+  const addHeadDialog = (beforeId) => openHeadDialog({
+    onSave: (title, color) => { Store.addHead(category, { title, color, beforeId }); renderList(); toast('Başlık eklendi'); },
+  });
+
+  // Sıralama kipinde başlık satırı: ↑ ↓ ve sürükle ile şarkılar gibi taşınır
+  const headReorderItem = (head, index, total) => {
+    const li = el('li', `song-item reorder head-row${head.color ? ` sec-${head.color}` : ''}`);
+    li.dataset.id = head.key;
+    const body = el('button', 'card head-card');
+    body.type = 'button';
+    body.append(el('span', 'head-dot'), el('span', 'card-title', head.title), el('span', 'head-edit', '✎'));
+    body.setAttribute('aria-label', `${head.title}: başlığı düzenle`);
+    body.onclick = () => editHeadDialog(head);
+    const move = (className, text, dir, label) => {
+      const btn = el('button', `btn move ${className}`, text);
+      btn.type = 'button';
+      btn.disabled = index + dir < 0 || index + dir >= total;
+      btn.setAttribute('aria-label', `${head.title}: ${label}`);
+      btn.onclick = () => shift(head.key, dir);
+      return btn;
+    };
+    const handle = el('span', 'btn drag-handle', '≡');
+    handle.setAttribute('aria-hidden', 'true');
+    handle.addEventListener('pointerdown', (e) => dragStart(e, li));
+    handle.addEventListener('contextmenu', (e) => e.preventDefault());
+    const gap = el('span');
+    gap.style.minWidth = '1.8em';
+    li.append(gap, body, move('move-up', '↑', -1, 'yukarı taşı'), move('move-down', '↓', 1, 'aşağı taşı'), handle);
+    return li;
+  };
+
+  // Normal görünümde başlık: dokununca altındaki şarkılar kapanır/açılır
+  const headItem = (head, count) => {
+    const folded = isFolded(head);
+    const li = el('li', `song-item head-row view${head.color ? ` sec-${head.color}` : ''}`);
+    li.dataset.id = head.key;
+    const btn = el('button', 'card head-card');
+    btn.type = 'button';
+    btn.setAttribute('aria-expanded', String(!folded));
+    btn.append(el('span', 'head-dot'), el('span', 'card-title', head.title), el('span', 'head-count', `${count} şarkı`), el('span', 'head-chev', folded ? '▸' : '▾'));
+    btn.onclick = () => { toggleFold(head); renderList(); };
+    li.append(btn);
+    return li;
+  };
+
   /* ---- Hızlı taşıma: en üste, en alta, sıraya, şu şarkıdan sonra ---- */
   const moveTo = (id, index) => {
-    const ids = Store.list(category).map((s) => s.id);
-    const from = ids.indexOf(id);
-    if (from < 0) return;
-    const to = Math.max(0, Math.min(ids.length - 1, index));
-    ids.splice(from, 1);
-    ids.splice(to, 0, id);
-    Store.setOrder(category, ids);
+    const keys = Store.rowKeys(category);
+    const songIds = Store.list(category).map((s) => s.id);
+    if (!songIds.includes(id)) return;
+    const to = Math.max(0, Math.min(songIds.length - 1, index));
+    const rest = keys.filter((k) => k !== id);
+    const restSongs = songIds.filter((x) => x !== id);
+    const at = to >= restSongs.length ? rest.length : rest.indexOf(restSongs[to]);
+    rest.splice(at, 0, id);
+    Store.setOrder(category, rest);
     $('moveDialog').close();
     renderList();
     const item = [...$('songList').children].find((li) => li.dataset.id === id);
@@ -1893,6 +2072,7 @@ const Library = (() => {
         btn('⤓  En alta al', () => moveTo(id, songs.length - 1), at === songs.length - 1),
         row,
         btn('Şu şarkıdan sonra…', pick, songs.length < 2),
+        btn('＋ Üstüne başlık ekle', () => { $('moveDialog').close(); addHeadDialog(id); }),
       );
     };
     const pick = () => {
@@ -1924,6 +2104,7 @@ const Library = (() => {
     btn.hidden = songs.length < 2;
     btn.textContent = reordering ? '✓ Bitti' : '⇅ Sırala';
     btn.setAttribute('aria-pressed', String(reordering));
+    $('btnAddHead').hidden = !reordering;
   };
 
   // 'input' olayı internet arama düğmelerini de gizletir
@@ -2154,8 +2335,20 @@ const Library = (() => {
     if (reordering && (!category || Store.settings.live || Store.settings.sort !== 'default' || members.length < 2)) reordering = false;
     renderSetBar(members);
     $('songList').classList.toggle('reordering', reordering);
-    const numbers = category && Store.settings.sort === 'default'
-      ? new Map(members.map((s, i) => [s.id, i + 1])) : new Map();
+    // Numaralar her başlıkta 1'den başlar; şarkının bölüm rengi kenar şeridi olur
+    const numbers = new Map();
+    const colors = new Map();
+    const rows = category ? Store.rows(category) : [];
+    const hasHeads = rows.some((r) => r.head);
+    if (category && Store.settings.sort === 'default') {
+      let n = 0;
+      let color = '';
+      rows.forEach((r) => {
+        if (r.head) { n = 0; color = r.head.color; return; }
+        numbers.set(r.song.id, ++n);
+        if (color) colors.set(r.song.id, color);
+      });
+    }
     const query = fold($('search').value).trim().replace(/\s+/g, ' ');
     const hits = [];
     const seen = new Set();
@@ -2172,9 +2365,37 @@ const Library = (() => {
     if (query && !reordering) hits.sort((a, b) => relevance(a.song, query) - relevance(b.song, query));
     renderTones(hits.map((h) => h.song));
     renderArtistBar(query);
-    const cards = reordering
-      ? members.map((s, i) => reorderItem(s, i, members.length))
-      : hits.filter((h) => tone === null || Karar.of(h.song) === tone).map((h) => card(h.song, h.snippet, numbers.get(h.song.id)));
+    const paint = (li, id) => { if (colors.has(id)) li.classList.add(`sec-${colors.get(id)}`); return li; };
+    const flat = Boolean(query) || tone !== null || Store.settings.sort !== 'default' || Boolean(artistName);
+    let cards;
+    if (reordering) {
+      let n = 0;
+      cards = rows.map((r, i) => {
+        if (r.head) { n = 0; return headReorderItem(r.head, i, rows.length); }
+        return paint(reorderItem(r.song, i, rows.length, ++n), r.song.id);
+      });
+    } else if (category && hasHeads && !flat) {
+      cards = [];
+      const hitOf = new Map(hits.map((h) => [h.song.id, h]));
+      const groups = [];
+      rows.forEach((r) => {
+        if (r.head) groups.push({ head: r.head, songs: [] });
+        else {
+          if (!groups.length) groups.push({ head: null, songs: [] });
+          groups[groups.length - 1].songs.push(r.song);
+        }
+      });
+      groups.forEach((g) => {
+        if (g.head) cards.push(headItem(g.head, g.songs.length));
+        if (g.head && isFolded(g.head)) return;
+        g.songs.forEach((song) => {
+          const h = hitOf.get(song.id);
+          if (h) cards.push(paint(card(song, h.snippet, numbers.get(song.id)), song.id));
+        });
+      });
+    } else {
+      cards = hits.filter((h) => tone === null || Karar.of(h.song) === tone).map((h) => paint(card(h.song, h.snippet, numbers.get(h.song.id)), h.song.id));
+    }
     $('songList').replaceChildren(...cards);
     const empty = $('emptyState');
     empty.hidden = cards.length > 0;
@@ -2260,6 +2481,7 @@ const Library = (() => {
     };
     $('search').addEventListener('input', () => { reordering = false; renderList(); });
     $('btnReorder').onclick = toggleReorder;
+    $('btnAddHead').onclick = () => addHeadDialog(null);
     $('moveClose').onclick = () => $('moveDialog').close();
     $('listPick').onclick = openListDialog;
     $('btnListNew').onclick = newList;
@@ -4502,7 +4724,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 75; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 76; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

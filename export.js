@@ -13,6 +13,8 @@ const Exporter = (() => {
   const MARGIN = Math.round(16 * DPI / 25.4);
   const FOOT = Math.round(10 * DPI / 25.4);
   const FONT = "'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+  // Başlık bantları (PDF): yumuşak renkler
+  const BAND = { none: '#ececec', rose: '#f6cdd8', peach: '#f9dcc6', sun: '#f4e8b8', green: '#d3e9c8', teal: '#c4e8e5', blue: '#cddcf6', purple: '#e0d4f2', gray: '#dedee4' };
   const SIZES = { small: 11, medium: 13, large: 16 }; // söz yazısı, punto
   const PREF = 'repertone_export';
 
@@ -307,18 +309,32 @@ const Exporter = (() => {
       });
     }
 
-    index(title, songs, subtitle) {
+    index(title, rows, subtitle) {
       const { px } = this;
       this.paragraph(title, 'bold', px * 1.9, '#111', px * 0.1);
       this.paragraph(subtitle, '', px * 0.9, '#555', px * 0.8);
       const num = px * 2.6;
-      songs.forEach((song, i) => {
+      let n = 0;
+      rows.forEach((row) => {
+        if (row.head) {
+          n = 0;
+          this.ensure(px * 3.4);
+          this.y += px * 0.5;
+          this.ctx.fillStyle = BAND[row.head.color] || BAND.none;
+          this.ctx.fillRect(MARGIN, this.y, W - MARGIN * 2, px * 1.9);
+          this.font('bold', px * 1.15);
+          this.ctx.fillStyle = '#111';
+          this.ctx.fillText(row.head.title, MARGIN + px * 0.6, this.y + px * 1.35);
+          this.y += px * 2.5;
+          return;
+        }
+        const { song } = row;
         this.ensure(px * 2);
         this.font('bold', px * 1.1);
         const head = this.ctx.measureText(song.title).width;
         this.ctx.fillStyle = '#777';
         this.ctx.textAlign = 'right';
-        this.ctx.fillText(`${i + 1}.`, MARGIN + num - px * 0.5, this.y + px * 1.1);
+        this.ctx.fillText(`${++n}.`, MARGIN + num - px * 0.5, this.y + px * 1.1);
         this.ctx.textAlign = 'left';
         this.ctx.fillStyle = '#111';
         this.ctx.fillText(song.title, MARGIN + num, this.y + px * 1.1);
@@ -519,6 +535,7 @@ const Exporter = (() => {
   const openList = (name) => {
     if (!name) return;
     const songs = Store.list(name);
+    const rows = Store.rows(name);
     if (!songs.length) { toast('Listede şarkı yok'); return; }
     open({
       title: 'Listeyi PDF indir',
@@ -528,15 +545,17 @@ const Exporter = (() => {
         if (opts.kind === 'names') {
           status('Hazırlanıyor…');
           const doc = new Doc(SIZES[opts.size]);
-          doc.index(name, songs, `${songs.length} şarkı`);
+          doc.index(name, rows, `${songs.length} şarkı`);
           footers(doc.pages, name);
           await deliver(await buildPdf(doc.pages, name), fileName(`${name} - şarkı listesi`));
           return;
         }
         const pages = [];
-        for (let i = 0; i < songs.length; i += 1) {
-          status(`Şarkı ${i + 1} / ${songs.length}`);
-          pages.push(...fitSong(modelOf(songs[i], 0, { chords: opts.chords }, i + 1), SIZES[opts.size]).doc.pages);
+        let n = 0;
+        const numbered = rows.map((r) => (r.head ? (n = 0, null) : { song: r.song, n: ++n })).filter(Boolean);
+        for (let i = 0; i < numbered.length; i += 1) {
+          status(`Şarkı ${i + 1} / ${numbered.length}`);
+          pages.push(...fitSong(modelOf(numbered[i].song, 0, { chords: opts.chords }, numbered[i].n), SIZES[opts.size]).doc.pages);
           await pause();
         }
         footers(pages, name);
@@ -560,9 +579,16 @@ const Exporter = (() => {
     } catch { return href; }
   };
 
-  // WhatsApp: liste metni. Her şarkı arasında boş satır vardır; links=true ise linkli şarkının altına link konur
-  const listText = (name, songs, links) => {
-    const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}${links && s.referenceUrl ? `\n▶ ${shortLink(s.referenceUrl)}` : ''}`);
+  // WhatsApp: liste metni. Başlıklar renk simgesiyle ayrı satır, numara her başlıkta 1'den;
+  // her şarkı arasında boş satır; links=true ise linkli şarkının altına link konur
+  const DOT = { rose: '🌸', peach: '🟠', sun: '🟡', green: '🟢', teal: '🔹', blue: '🔵', purple: '🟣', gray: '⚪' };
+  const listText = (name, rows, links) => {
+    let n = 0;
+    const lines = rows.map((r) => {
+      if (r.head) { n = 0; return `${DOT[r.head.color] ? `${DOT[r.head.color]} ` : ''}*${r.head.title}*`; }
+      const s = r.song;
+      return `${++n}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}${links && s.referenceUrl ? `\n▶ ${shortLink(s.referenceUrl)}` : ''}`;
+    });
     return `${name}\n\n${lines.join('\n\n')}`;
   };
 
@@ -605,7 +631,7 @@ const Exporter = (() => {
     waDialog.querySelectorAll('#waChoice button').forEach((btn) => {
       btn.onclick = () => {
         waDialog.close();
-        sendWhatsApp(listText(name, songs, btn.dataset.links === '1'));
+        sendWhatsApp(listText(name, Store.rows(name), btn.dataset.links === '1'));
       };
     });
     waDialog.showModal();
