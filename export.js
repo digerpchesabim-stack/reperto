@@ -560,14 +560,13 @@ const Exporter = (() => {
     } catch { return href; }
   };
 
-  const shareList = (name) => {
-    if (!name) { toast('Önce bir liste seç'); return; }
-    const songs = Store.list(name);
-    if (!songs.length) { toast('Listede şarkı yok'); return; }
-    const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}${s.referenceUrl ? `\n▶ ${shortLink(s.referenceUrl)}` : ''}`);
-    // Linkli şarkı varsa her şarkı arasına boş satır konur (okunaklı olsun); linksiz listede sıkışık kalır
-    const gap = songs.some((s) => s.referenceUrl) ? '\n\n' : '\n';
-    const text = `${name}\n${gap === '\n' ? '' : '\n'}${lines.join(gap)}`;
+  // WhatsApp: liste metni. Her şarkı arasında boş satır vardır; links=true ise linkli şarkının altına link konur
+  const listText = (name, songs, links) => {
+    const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}${links && s.referenceUrl ? `\n▶ ${shortLink(s.referenceUrl)}` : ''}`);
+    return `${name}\n\n${lines.join('\n\n')}`;
+  };
+
+  const sendWhatsApp = (text) => {
     const a = document.createElement('a');
     a.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
     a.target = '_blank';
@@ -575,6 +574,41 @@ const Exporter = (() => {
     document.body.appendChild(a);
     a.click();
     a.remove();
+  };
+
+  let waDialog = null;
+  const shareList = (name) => {
+    if (!name) { toast('Önce bir liste seç'); return; }
+    const songs = Store.list(name);
+    if (!songs.length) { toast('Listede şarkı yok'); return; }
+    const withLinks = songs.filter((s) => s.referenceUrl).length;
+    if (!waDialog) {
+      waDialog = document.createElement('dialog');
+      waDialog.id = 'waDialog';
+      waDialog.innerHTML = `
+        <header class="dlg-head">
+          <h3>WhatsApp ile gönder</h3>
+          <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </header>
+        <div class="dlg-body">
+          <p class="hint" id="waInfo"></p>
+          <div class="seg" id="waChoice">
+            <button type="button" class="btn accent" data-links="1" id="waLinks">Linkli gönder</button>
+            <button type="button" class="btn" data-links="0">Linksiz gönder</button>
+          </div>
+        </div>`;
+      document.body.append(waDialog);
+      waDialog.querySelector('[data-close]').onclick = () => waDialog.close();
+    }
+    $('waInfo').textContent = `"${name}" · ${songs.length} şarkı. ${withLinks ? `${withLinks} şarkıda link var.` : 'Linki olan şarkı yok.'} Şarkılar arasında boş satır olur.`;
+    $('waLinks').disabled = !withLinks;
+    waDialog.querySelectorAll('#waChoice button').forEach((btn) => {
+      btn.onclick = () => {
+        waDialog.close();
+        sendWhatsApp(listText(name, songs, btn.dataset.links === '1'));
+      };
+    });
+    waDialog.showModal();
   };
 
   const init = () => {

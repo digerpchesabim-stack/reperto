@@ -1242,11 +1242,13 @@ body.live .live-bar:not([hidden]) { display: flex; }
 /* ---------- PDF dışa aktarma ---------- */
 .set-info { display: inline-flex; align-items: center; gap: 8px; }
 .set-info .btn.icon { width: 40px; min-height: 40px; }
-#printDialog .seg { display: flex; gap: 8px; flex-wrap: wrap; }
-#printDialog .seg .btn { flex: 1 1 0; min-width: 96px; }
+#printDialog .seg, #waDialog .seg { display: flex; gap: 8px; flex-wrap: wrap; }
+#printDialog .seg .btn, #waDialog .seg .btn { flex: 1 1 0; min-width: 96px; }
 .convert .btn.icon { flex: none; width: 44px; }
 
 /* Yeni sürüm uyarısı: her ekranın üstünde, sayfadayken kendiliğinden yenilenmez */
 #updateBar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 9999; margin: 0; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
 #updateBar .update-actions { display: inline-flex; gap: 8px; }
 body.live #updateBar { display: none !important; }
+#waDialog .seg { flex-direction: column; align-items: stretch; }
+#waDialog .seg .btn { flex: none; width: 100%; }
