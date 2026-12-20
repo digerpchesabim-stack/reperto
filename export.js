@@ -550,7 +550,7 @@ const Exporter = (() => {
     if (!name) { toast('Önce bir liste seç'); return; }
     const songs = Store.list(name);
     if (!songs.length) { toast('Listede şarkı yok'); return; }
-    const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}`);
+    const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}${s.referenceUrl ? `\n${s.referenceUrl}` : ''}`);
     const text = `${name}\n${lines.join('\n')}`;
     const a = document.createElement('a');
     a.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
