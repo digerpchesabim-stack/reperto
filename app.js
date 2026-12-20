@@ -2198,6 +2198,103 @@ const Library = (() => {
     btn.addEventListener('pointercancel', () => { if (on) reset(); });
   };
 
+  /* ---- Karttan ses linki ekle / değiştir / sil ---- */
+  const AUDIO_KINDS = [
+    { id: 'yt', label: 'YouTube', icon: 'youtube', hint: 'YouTube linkini yapıştır', search: (q) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}` },
+    { id: 'ytm', label: 'YouTube Music', icon: 'youtube', hint: 'YouTube Music linkini yapıştır', search: (q) => `https://music.youtube.com/search?q=${encodeURIComponent(q)}` },
+    { id: 'mp3', label: 'MP3 ve ses dosyası linki', icon: 'audio-file', hint: 'MP3 ya da ses dosyasının linkini yapıştır' },
+    { id: 'web', label: 'Başka site linki', icon: 'link', hint: 'Sitenin linkini yapıştır' },
+  ];
+  const kindOf = (url) => {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host === 'music.youtube.com') return 'ytm';
+      if (/^(www\.|m\.)?(youtube\.com|youtu\.be)$/.test(host)) return 'yt';
+      if (/\.(mp3|m4a|wav|ogg|aac|flac)(\?|#|$)/i.test(url)) return 'mp3';
+    } catch { /* geçersiz adres */ }
+    return url ? 'web' : 'yt';
+  };
+
+  let audioDialog = null;
+  const openAudio = (song) => {
+    if (SongLock.refuse(song.id)) return;
+    if (!audioDialog) {
+      audioDialog = document.createElement('dialog');
+      audioDialog.id = 'audioDialog';
+      audioDialog.innerHTML = `
+        <header class="dlg-head"><h3 id="auTitle"></h3>
+          <button type="button" class="btn icon" data-close aria-label="Kapat"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+        <div class="dlg-body">
+          <div class="seg" id="auKinds"></div>
+          <label>Link<input id="auUrl" type="url" inputmode="url" maxlength="2000" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…"></label>
+          <div class="au-tools"><button type="button" id="auPaste" class="btn">Panodan yapıştır</button><button type="button" id="auSearch" class="btn">Ara</button></div>
+          <p class="hint" id="auHint"></p>
+        </div>
+        <footer class="dlg-foot">
+          <button type="button" id="auDelete" class="btn danger">Linki sil</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-close>Vazgeç</button>
+          <button type="button" id="auSave" class="btn accent">Kaydet</button>
+        </footer>`;
+      document.body.append(audioDialog);
+      audioDialog.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => audioDialog.close(); });
+    }
+    let kind = kindOf(song.referenceUrl);
+    const current = () => AUDIO_KINDS.find((k) => k.id === kind);
+    const paint = () => {
+      $('auKinds').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === kind)));
+      $('auHint').textContent = current().hint;
+      $('auSearch').hidden = !current().search;
+      $('auSearch').textContent = `${current().label}'da ara`;
+    };
+    $('auTitle').textContent = song.referenceUrl ? 'Linki değiştir' : song.title;
+    $('auKinds').replaceChildren(...AUDIO_KINDS.map((k) => {
+      const b = el('button', 'btn au-kind');
+      b.type = 'button';
+      b.dataset.k = k.id;
+      b.append(UI.icon(k.icon), k.label);
+      b.onclick = () => { kind = k.id; paint(); $('auUrl').focus(); };
+      return b;
+    }));
+    $('auUrl').value = song.referenceUrl || '';
+    $('auDelete').hidden = !song.referenceUrl;
+    $('auDelete').onclick = () => {
+      const now = Store.get(song.id);
+      audioDialog.close();
+      if (!now) return;
+      Store.upsert({ ...now, referenceUrl: '' });
+      render();
+      toast('Link silindi');
+    };
+    $('auPaste').onclick = async () => {
+      try {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (!text) { toast('Panoda link yok'); return; }
+        $('auUrl').value = text;
+        kind = kindOf(Plays.link(text));
+        paint();
+      } catch { toast('Yapıştırma izni yok. Kutuya uzun basıp yapıştır'); }
+    };
+    $('auSearch').onclick = () => {
+      const q = `${song.title} ${song.artist}`.trim();
+      window.open(current().search(q), '_blank', 'noopener,noreferrer');
+    };
+    const save = () => {
+      const url = Plays.link($('auUrl').value);
+      if (!url) { toast('Geçerli bir link yapıştır'); $('auUrl').focus(); return; }
+      const now = Store.get(song.id);
+      audioDialog.close();
+      if (!now) return;
+      Store.upsert({ ...now, referenceUrl: url });
+      render();
+      toast('Link kaydedildi');
+    };
+    $('auSave').onclick = save;
+    $('auUrl').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+    paint();
+    audioDialog.showModal();
+  };
+
   const card = (song, snippet, number) => {
     const li = el('li', 'song-item');
     li.dataset.id = song.id;
@@ -2250,7 +2347,24 @@ const Library = (() => {
       link.title = yt ? 'YouTube' : 'Dinle';
       link.append(UI.icon(yt ? 'youtube' : 'headphones'));
       btn.classList.add('has-link');
+      // Uzun basınca değiştir/sil penceresi; kısa dokunuş linki açar
+      let timer = 0;
+      let long = false;
+      const stop = () => { clearTimeout(timer); };
+      link.addEventListener('pointerdown', () => { long = false; stop(); timer = setTimeout(() => { long = true; openAudio(song); }, 550); });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => link.addEventListener(t, stop));
+      link.addEventListener('click', (e) => { if (long) { e.preventDefault(); long = false; } });
+      link.addEventListener('contextmenu', (e) => { e.preventDefault(); });
       slide.append(link);
+    } else if (!Store.settings.live) {
+      const add = el('button', 'btn listen add');
+      add.type = 'button';
+      add.setAttribute('aria-label', `${song.title}: link ekle`);
+      add.title = 'Link ekle';
+      add.append(UI.icon('music-plus'));
+      add.onclick = () => openAudio(song);
+      btn.classList.add('has-link');
+      slide.append(add);
     }
     return li;
   };
@@ -4726,7 +4840,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 77; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 78; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
