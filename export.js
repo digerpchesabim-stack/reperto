@@ -565,7 +565,9 @@ const Exporter = (() => {
     const songs = Store.list(name);
     if (!songs.length) { toast('Listede şarkı yok'); return; }
     const lines = songs.map((s, i) => `${i + 1}. ${s.title.trim()}${s.artist && s.artist.trim() ? ` - ${s.artist.trim()}` : ''}${s.referenceUrl ? `\n▶ ${shortLink(s.referenceUrl)}` : ''}`);
-    const text = `${name}\n${lines.join('\n')}`;
+    // Linkli şarkı varsa her şarkı arasına boş satır konur (okunaklı olsun); linksiz listede sıkışık kalır
+    const gap = songs.some((s) => s.referenceUrl) ? '\n\n' : '\n';
+    const text = `${name}\n${gap === '\n' ? '' : '\n'}${lines.join(gap)}`;
     const a = document.createElement('a');
     a.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
     a.target = '_blank';
