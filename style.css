@@ -1244,3 +1244,4 @@ body.live .live-bar:not([hidden]) { display: flex; }
 .set-info .btn.icon { width: 40px; min-height: 40px; }
 #printDialog .seg { display: flex; gap: 8px; flex-wrap: wrap; }
 #printDialog .seg .btn { flex: 1 1 0; min-width: 96px; }
+.convert .btn.icon { flex: none; width: 44px; }

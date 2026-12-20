@@ -2621,6 +2621,15 @@ const Editor = (() => {
     $('noteText').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); addNote(); }
     });
+    $('btnClearLyrics').onclick = () => {
+      const box = field('lyrics');
+      if (!box.value) { toast('Silinecek söz yok'); return; }
+      setUndo(box.value); // yanlışlıkla basılırsa "Geri al" ile döner; yeni yazınca kapanır
+      box.value = '';
+      saveDraft();
+      box.focus();
+      toast('Sözler ve akorlar silindi · Geri al ile döndürebilirsin');
+    };
     $('btnUndoConvert').onclick = () => {
       field('lyrics').value = beforeConvert;
       if (guessedKey && field('key').value === guessedKey) field('key').value = '';
@@ -4363,7 +4372,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 63; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 64; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
