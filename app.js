@@ -4484,12 +4484,12 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 68; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 69; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker;
-  const installed = Boolean(sw.controller); // ilk kurulumda yenileme gerekmez
+  let installed = Boolean(sw.controller); // ilk kurulumda yenileme gerekmez
   let ready = false;
   let reloading = false;
 
@@ -4503,14 +4503,19 @@ if ('serviceWorker' in navigator) {
     reloading = true;
     location.reload();
   };
+  // Yalnız açılıştan hemen sonra (bekleme ekranı sürerken) sessizce yenilenir.
+  // Sonrasında kullanıcı sayfadayken asla kendiliğinden yenilenmez: uyarı çıkar, "Güncelle"ye basınca yenilenir.
+  const bootAt = Date.now();
   const apply = () => {
     if (!ready) return;
-    if (idle()) reload(); else Util.$('updateBar').hidden = false;
+    if (Date.now() - bootAt < 15000 && idle()) { reload(); return; }
+    if (!Store.settings.live) Util.$('updateBar').hidden = false;
   };
 
   Util.$('btnUpdate').onclick = reload;
+  Util.$('btnUpdateLater').onclick = () => { Util.$('updateBar').hidden = true; };
   sw.addEventListener('controllerchange', () => {
-    if (!installed) return;
+    if (!installed) { installed = true; return; } // ilk kurulumun devralması; sonraki değişiklikler yeni sürümdür
     ready = true;
     apply();
   });
@@ -4519,6 +4524,7 @@ if ('serviceWorker' in navigator) {
     // Açılışta: yeni sürüm kurulmaya başladıysa bekleme ekranı sayfa yenilenene kadar açık kalır
     Boot.watchUpdate(check().then(() => Boolean(registration.installing || registration.waiting)));
     window.addEventListener('online', check);
+    setInterval(() => { if (!document.hidden) { check(); apply(); } }, 5 * 60 * 1000); // sayfa açıkken 5 dakikada bir arka planda bak
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return;
       apply();
