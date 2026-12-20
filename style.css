@@ -1282,3 +1282,10 @@ body.live #updateBar { display: none !important; }
 .swatch { width: 40px; height: 40px; border-radius: 50%; border: 2px solid transparent; background: rgb(var(--sec)); padding: 0; cursor: pointer; }
 .swatch.none { background: var(--bg-surface); border-color: var(--border-color); color: var(--text-muted); }
 .swatch[aria-pressed="true"] { border-color: var(--text-main, #fff); box-shadow: 0 0 0 2px var(--accent-primary); }
+
+/* Dinle / YouTube: ayrı kart değil, şarkı kartının içinde sağda yalnız simge */
+.song-slide { position: relative; }
+.song-slide > .listen { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; min-width: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none; z-index: 2; display: inline-flex; align-items: center; justify-content: center; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.song-slide > .listen .i { width: 28px; height: 28px; }
+.song-slide > .listen:active { background: rgba(var(--sec, 160, 160, 172), .25); }
+.card.has-link { padding-right: 62px; }

@@ -2246,8 +2246,10 @@ const Library = (() => {
       link.href = song.referenceUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      link.setAttribute('aria-label', `${song.title}: dinle`);
-      link.append(UI.icon(yt ? 'youtube' : 'headphones'), yt ? 'YouTube' : 'Dinle');
+      link.setAttribute('aria-label', yt ? `${song.title}: YouTube'da aç` : `${song.title}: dinle`);
+      link.title = yt ? 'YouTube' : 'Dinle';
+      link.append(UI.icon(yt ? 'youtube' : 'headphones'));
+      btn.classList.add('has-link');
       slide.append(link);
     }
     return li;
@@ -4724,7 +4726,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 76; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 77; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {
