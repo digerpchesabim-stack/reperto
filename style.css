@@ -893,7 +893,12 @@ body.live .section-btn { cursor: default; }
 .song-item.dragging .card { border-color: var(--accent-primary); background-color: var(--bg-elevated); }
 .song-item.dragging .drag-handle { cursor: grabbing; box-shadow: var(--sunk); }
 #bulkDialog[open] { display: flex; flex-direction: column; }
-#bulkDialog .dlg-body { flex: 1; gap: 0; padding-top: 4px; }
+/* flex: 1 (taban 0) Safari'de yüksekliği belirsiz pencerede listeyi sıfıra çökertir; taban auto olmalı */
+#bulkDialog .dlg-body { flex: 1 1 auto; gap: 0; padding-top: 4px; }
+#bulkDialog > :not(.dlg-body) { flex-shrink: 0; }
+@media (max-width: 600px) {
+  #bulkDialog { height: calc(100vh - 24px - env(safe-area-inset-top)); height: calc(100dvh - 24px - env(safe-area-inset-top)); }
+}
 .bulk-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border-color); }
 .bulk-tools input { flex: 1; min-width: 140px; box-shadow: var(--sunk); }
 .bulk-tools .btn { font-size: .85rem; box-shadow: var(--lift); }
