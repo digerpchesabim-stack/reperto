@@ -4877,6 +4877,28 @@ if ('serviceWorker' in navigator) {
     if (!Store.settings.live) Util.$('updateBar').hidden = false;
   };
 
+  // Ayarlardaki "Güncellemeyi kontrol et": sunucudaki sürümü okur, yeni sürümü indirir, tek dokunuşla yeniler
+  const checkBtn = Util.$('btnCheckUpdate');
+  const note = Util.$('updateNote');
+  let reg = null;
+  checkBtn.hidden = false;
+  const remoteVersion = () => fetch(`sw.js?vcheck=${Date.now()}`, { cache: 'no-store' }).then((r) => r.text())
+    .then((t) => Number((t.match(/reperto-shell-v(\d+)/) || [])[1]) || 0).catch(() => 0);
+  checkBtn.onclick = async () => {
+    if (ready) { reload(); return; }
+    checkBtn.disabled = true;
+    note.textContent = 'Kontrol ediliyor…';
+    const remote = await remoteVersion();
+    if (!remote) { note.textContent = 'Kontrol edilemedi, bağlantını kontrol et.'; checkBtn.disabled = false; return; }
+    if (remote <= APP_VERSION) { note.textContent = `Güncelsin (sürüm ${APP_VERSION}).`; checkBtn.disabled = false; return; }
+    note.textContent = `Sürüm ${remote} indiriliyor…`;
+    try { await reg?.update(); } catch { /* çevrimdışı */ }
+    for (let i = 0; i < 30 && !ready; i++) await new Promise((r) => { setTimeout(r, 500); });
+    checkBtn.disabled = false;
+    if (ready) { checkBtn.textContent = `Sürüm ${remote}'e güncelle`; note.textContent = 'Yeni sürüm hazır. Düğmeye basınca uygulama yenilenir, kaldığın listeye dönersin.'; }
+    else note.textContent = 'İndirilemedi, biraz sonra tekrar dene.';
+  };
+
   Util.$('btnUpdate').onclick = reload;
   Util.$('btnUpdateLater').onclick = () => { Util.$('updateBar').hidden = true; };
   sw.addEventListener('controllerchange', () => {
@@ -4885,6 +4907,7 @@ if ('serviceWorker' in navigator) {
     apply();
   });
   sw.register('sw.js', { updateViaCache: 'none' }).then((registration) => {
+    reg = registration;
     const check = () => registration.update().catch(() => {}); // çevrimdışıysa sessizce geç
     // Açılışta: yeni sürüm kurulmaya başladıysa bekleme ekranı sayfa yenilenene kadar açık kalır
     Boot.watchUpdate(check().then(() => Boolean(registration.installing || registration.waiting)));

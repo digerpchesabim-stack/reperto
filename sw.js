@@ -44,6 +44,8 @@ self.addEventListener('fetch', (event) => {
   }
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
 
+  if (new URL(request.url).searchParams.has('vcheck')) return; // sürüm kontrolü: önbelleği atla, doğrudan sunucuya git
+
   const key = request.url.split(/[?#]/)[0];
   const cached = caches.open(CACHE).then((c) => c.match(key));
   const fresh = fetch(request.url, { cache: 'no-cache' }).then(async (response) => {
