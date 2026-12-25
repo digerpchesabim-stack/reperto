@@ -4372,6 +4372,7 @@ const BulkPicker = (() => {
   const row = (song) => {
     const label = el('label', 'check-row');
     label.dataset.text = fold(`${song.title} ${song.artist}`);
+    label.dataset.cats = JSON.stringify(song.categories || []);
     const box = el('input');
     box.type = 'checkbox';
     box.value = song.id;
@@ -4386,10 +4387,14 @@ const BulkPicker = (() => {
 
   const filter = () => {
     const query = fold($('bulkSearch').value).trim();
-    rows().forEach((r) => { r.hidden = !r.dataset.text.includes(query); });
+    const source = $('bulkSource').value;
+    rows().forEach((r) => {
+      const inSource = !source || JSON.parse(r.dataset.cats).includes(source);
+      r.hidden = !(inSource && r.dataset.text.includes(query));
+    });
     const any = rows().some((r) => !r.hidden);
     $('bulkEmpty').hidden = any;
-    $('bulkEmpty').textContent = rows().length ? 'Eşleşen şarkı yok.' : 'Henüz şarkı yok.';
+    $('bulkEmpty').textContent = !rows().length ? 'Henüz şarkı yok.' : source && !query ? 'Bu listede şarkı yok.' : 'Eşleşen şarkı yok.';
   };
 
   // Arama yazılıyken yalnızca görünen şarkılara uygulanır
@@ -4406,6 +4411,9 @@ const BulkPicker = (() => {
     selected = new Set(opened);
     $('bulkTitle').textContent = `${category} · Şarkılar`;
     $('bulkSearch').value = '';
+    const source = $('bulkSource');
+    source.replaceChildren(new Option('Kaynak: Tümü', ''), ...Store.lists.filter((c) => c !== category).map((c) => new Option(`${c} (${Store.list(c).length})`, c)));
+    source.value = '';
     $('bulkList').replaceChildren(...Store.list('').map(row));
     filter();
     count();
@@ -4417,6 +4425,7 @@ const BulkPicker = (() => {
     const dialog = $('bulkDialog');
     dialog.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => dialog.close(); });
     $('bulkSearch').addEventListener('input', filter);
+    $('bulkSource').addEventListener('change', filter);
     $('bulkAll').onclick = toggleAll;
     $('btnBulkSave').onclick = () => {
       dialog.close();
@@ -4840,7 +4849,7 @@ const Boot = (() => {
 window.addEventListener('DOMContentLoaded', () => Boot.run());
 
 /* ---- Sürüm güncelleme ---- */
-const APP_VERSION = 78; // sw.js içindeki CACHE numarasıyla aynı olmalı
+const APP_VERSION = 79; // sw.js içindeki CACHE numarasıyla aynı olmalı
 Util.$('appVersion').textContent = `Sürüm ${APP_VERSION}`;
 
 if ('serviceWorker' in navigator) {

@@ -1298,3 +1298,6 @@ body.live #updateBar { display: none !important; }
 #audioDialog .au-kind[aria-pressed="true"] { border-color: var(--accent-primary); box-shadow: 0 0 0 2px var(--accent-primary); }
 #audioDialog .au-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .song-slide > .listen.add .i { color: var(--text-muted); }
+
+/* Toplu seçici: kaynak liste */
+.bulk-tools select { flex: 1 1 100%; min-height: 40px; box-shadow: var(--sunk); }
